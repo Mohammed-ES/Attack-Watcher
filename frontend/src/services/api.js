@@ -3,44 +3,98 @@
  * Se connecte exclusivement au backend FastAPI sans aucune donnée simulée.
  */
 
+const DEFAULT_PROD_API = 'https://mohammed-es-attack-watcher-api.hf.space/api';
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL
-  ? import.meta.env.VITE_API_BASE_URL.replace(/\/$/, '')
-  : '/api';
+  ? import.meta.env.VITE_API_BASE_URL.trim().replace(/\/$/, '')
+  : import.meta.env.PROD
+    ? DEFAULT_PROD_API
+    : '/api';
+
+/**
+ * Détecte si la réponse brute est une page d'erreur HTML (ex: Vercel 404).
+ */
+function isHtmlOrProxyError(text, contentType = '') {
+  if (contentType.toLowerCase().includes('text/html')) return true;
+  const trimmed = text.trim().slice(0, 200).toLowerCase();
+  return trimmed.startsWith('<!doctype') || trimmed.startsWith('<html');
+}
+
+/**
+ * Exécute un appel fetch avec un délai d'expiration (timeout).
+ */
+async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    if (!res.ok) {
+      console.warn(`[API] Échec HTTP sur ${url} (code: ${res.status})`);
+    }
+    return res;
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      console.warn(`[API] Timeout sur ${url} (code: 504)`);
+      const timeoutErr = new Error(
+        'Délai de connexion dépassé. Le serveur API ne répond pas. Réessayez dans quelques instants.'
+      );
+      timeoutErr.status = 504;
+      throw timeoutErr;
+    }
+    console.warn(`[API] Erreur réseau sur ${url} (code: 0)`);
+    const netErr = new Error(
+      'Service indisponible, impossible de joindre le serveur API.'
+    );
+    netErr.status = 0;
+    throw netErr;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Traite la réponse HTTP et extrait les messages d'erreur du backend.
  */
 async function parseResponse(res) {
+  const contentType = res.headers?.get?.('content-type') || '';
   const text = await res.text();
   let data = null;
 
-  if (text && text.trim().length > 0) {
+  if (text && text.trim().length > 0 && !isHtmlOrProxyError(text, contentType)) {
     try {
       data = JSON.parse(text);
     } catch {
-      data = { detail: text.length > 250 ? text.substring(0, 250) + '...' : text };
+      data = null;
     }
   }
 
   if (!res.ok) {
-    let errorMsg = data?.detail;
+    let errorMsg = typeof data?.detail === 'string' ? data.detail : null;
     if (!errorMsg) {
-      if (res.status === 413) {
-        errorMsg = 'Fichier trop volumineux. La taille maximale autorisée est de 50 Mo.';
+      if (isHtmlOrProxyError(text, contentType)) {
+        errorMsg = 'Service inaccessible, réessayez plus tard.';
+      } else if (res.status === 401) {
+        errorMsg = 'Authentification requise ou jeton invalide (401).';
+      } else if (res.status === 413) {
+        errorMsg = 'Fichier trop volumineux. La taille maximale autorisée est dépassée (413).';
       } else if (res.status === 422) {
-        errorMsg = 'Données non conformes ou colonnes requises manquantes.';
+        errorMsg = 'Données non conformes ou colonnes requises manquantes (422).';
+      } else if (res.status === 429) {
+        errorMsg = 'Limite quotidienne de soumissions atteinte (429).';
       } else if (res.status === 503) {
-        errorMsg = 'Le service d’inférence ML est indisponible sur le serveur.';
-      } else if (res.status === 502 || res.status === 504) {
-        errorMsg = `Le serveur est injoignable (${res.status}).`;
-      } else if (res.status === 404 || res.status === 405) {
-        errorMsg = `Le backend FastAPI est introuvable (${res.status}). Assurez-vous que le serveur est démarré (start_backend.bat ou uvicorn) et que VITE_API_BASE_URL est configuré si déployé.`;
+        errorMsg = 'Le service d’inférence ML est indisponible sur le serveur (503).';
       } else {
-        errorMsg = `Erreur de communication avec le serveur (${res.status})`;
+        errorMsg = `Service inaccessible, réessayez plus tard (${res.status}).`;
       }
     }
-    const err = new Error(typeof errorMsg === 'string' ? errorMsg : JSON.stringify(errorMsg));
+    const err = new Error(errorMsg);
     err.status = res.status;
+    throw err;
+  }
+
+  if (data === null && isHtmlOrProxyError(text, contentType)) {
+    const err = new Error('Service inaccessible, réessayez plus tard.');
+    err.status = 502;
     throw err;
   }
 
@@ -48,26 +102,36 @@ async function parseResponse(res) {
 }
 
 /**
- * Vérifie l'état de l'API et du modèle.
+ * Vérifie l'état de l'API et du modèle (timeout 15 secondes, 1 relance après 2 secondes).
  */
 export async function getHealth() {
-  const res = await fetch(`${API_BASE}/health`);
-  return parseResponse(res);
+  const url = `${API_BASE}/health`;
+  try {
+    const res = await fetchWithTimeout(url, {}, 15000);
+    return await parseResponse(res);
+  } catch (firstErr) {
+    console.warn(
+      `[API] Première tentative échouée sur ${url} (code: ${firstErr?.status ?? 0}), nouvelle tentative dans 2 s...`
+    );
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const resRetry = await fetchWithTimeout(url, {}, 15000);
+    return await parseResponse(resRetry);
+  }
 }
 
 /**
  * Récupère les métadonnées et métriques réelles de features.json via /api/model-info.
  */
-export async function getModelInfo() {
-  const res = await fetch(`${API_BASE}/model-info`);
+export async function getModelInfo(timeoutMs = 8000) {
+  const res = await fetchWithTimeout(`${API_BASE}/model-info`, {}, timeoutMs);
   return parseResponse(res);
 }
 
 /**
  * Récupère l'importance des 9 variables calculée par le RandomForest.
  */
-export async function getFeatureImportance() {
-  const res = await fetch(`${API_BASE}/feature-importance`);
+export async function getFeatureImportance(timeoutMs = 8000) {
+  const res = await fetchWithTimeout(`${API_BASE}/feature-importance`, {}, timeoutMs);
   return parseResponse(res);
 }
 
@@ -75,11 +139,15 @@ export async function getFeatureImportance() {
  * Exécute une inférence unitaire sur les 9 features.
  */
 export async function predictSingle(featureDict) {
-  const res = await fetch(`${API_BASE}/predict`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(featureDict),
-  });
+  const res = await fetchWithTimeout(
+    `${API_BASE}/predict`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(featureDict),
+    },
+    15000
+  );
   return parseResponse(res);
 }
 
@@ -90,10 +158,14 @@ export async function predictCsv(file) {
   const formData = new FormData();
   formData.append('file', file);
 
-  const res = await fetch(`${API_BASE}/predict-csv`, {
-    method: 'POST',
-    body: formData,
-  });
+  const res = await fetchWithTimeout(
+    `${API_BASE}/predict-csv`,
+    {
+      method: 'POST',
+      body: formData,
+    },
+    60000
+  );
   return parseResponse(res);
 }
 
@@ -104,10 +176,14 @@ export async function downloadAnnotatedCsv(file) {
   const formData = new FormData();
   formData.append('file', file);
 
-  const res = await fetch(`${API_BASE}/download-annotated-csv`, {
-    method: 'POST',
-    body: formData,
-  });
+  const res = await fetchWithTimeout(
+    `${API_BASE}/download-annotated-csv`,
+    {
+      method: 'POST',
+      body: formData,
+    },
+    60000
+  );
 
   if (!res.ok) {
     await parseResponse(res);
@@ -132,9 +208,13 @@ export async function verifyTp(jsonFile, csvFile) {
   formData.append('json_file', jsonFile);
   formData.append('csv_file', csvFile);
 
-  const res = await fetch(`${API_BASE}/tp/verify`, {
-    method: 'POST',
-    body: formData,
-  });
+  const res = await fetchWithTimeout(
+    `${API_BASE}/tp/verify`,
+    {
+      method: 'POST',
+      body: formData,
+    },
+    30000
+  );
   return parseResponse(res);
 }
