@@ -58,8 +58,13 @@ export default function Footer() {
                 </button>
               </li>
               <li>
+                <button onClick={() => scrollTo('capabilities')} className="hover:text-white transition">
+                  Fonctionnalités
+                </button>
+              </li>
+              <li>
                 <button onClick={() => scrollTo('model-info')} className="hover:text-white transition">
-                  Pipeline & Modèles
+                  Limites & Performances
                 </button>
               </li>
               <li>

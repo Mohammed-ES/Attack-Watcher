@@ -42,6 +42,10 @@ export default function TpVerifySection() {
       setError('Le fichier de prédictions doit être au format .csv (ex: predictions_TP_NOM.csv).');
       return;
     }
+    if (selected.size > 5 * 1024 * 1024) {
+      setError(`Erreur 413 : Le fichier "${selected.name}" dépasse la limite de 5 Mo.`);
+      return;
+    }
     setError(null);
     setReport(null);
     if (type === 'json') setJsonFile(selected);
@@ -104,6 +108,34 @@ export default function TpVerifySection() {
 
         <ScrollReveal direction="up" delay={0.1}>
           <div className="rounded-3xl bg-[#0c0c0e] border border-[#1a1a1e] p-6 sm:p-8 backdrop-blur-xl shadow-2xl space-y-6">
+            {/* Trois étapes numérotées */}
+            <ol className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <li className="p-4 rounded-2xl bg-black/70 border border-zinc-800">
+                <span className="font-mono font-bold text-blue-400 block mb-1">
+                  1. Importer les deux fichiers
+                </span>
+                <span className="text-zinc-400">
+                  Déposez resultats_TP_NOM.json et predictions_TP_NOM.csv (5 Mo max).
+                </span>
+              </li>
+              <li className="p-4 rounded-2xl bg-black/70 border border-zinc-800">
+                <span className="font-mono font-bold text-blue-400 block mb-1">
+                  2. Lancer la vérification
+                </span>
+                <span className="text-zinc-400">
+                  Contrôle du schéma, de la cohérence interne et du modèle.
+                </span>
+              </li>
+              <li className="p-4 rounded-2xl bg-black/70 border border-zinc-800">
+                <span className="font-mono font-bold text-blue-400 block mb-1">
+                  3. Lire le rapport
+                </span>
+                <span className="text-zinc-400">
+                  Consultez les contrôles, la matrice recalculée et les graphiques.
+                </span>
+              </li>
+            </ol>
+
             {/* Deux zones de dépôt */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div

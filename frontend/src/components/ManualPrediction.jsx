@@ -26,7 +26,12 @@ const DEFAULT_DDOS = {
   'ACK Flag Count': 0,
 };
 
-export default function ManualPrediction({ featuresMetadata }) {
+export default function ManualPrediction({
+  featuresMetadata,
+  apiUnavailable = false,
+  unavailableReason = '',
+  versionLabel = '',
+}) {
   const [formData, setFormData] = useState(DEFAULT_BENIGN);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -206,11 +211,15 @@ export default function ManualPrediction({ featuresMetadata }) {
             </div>
           )}
 
-          <div className="pt-4 border-t border-zinc-800/80 flex items-center justify-end">
+          <div className="pt-4 border-t border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <span className="text-[11px] font-mono text-zinc-400">
+              {versionLabel ? `${versionLabel} • ` : ''}9 variables • 50 Mo max
+              {apiUnavailable && unavailableReason ? ` — Indisponible (${unavailableReason})` : ''}
+            </span>
             <button
               type="submit"
-              disabled={loading}
-              className="px-6 py-2.5 text-xs font-semibold rounded-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white shadow-xl shadow-blue-600/30 transition flex items-center space-x-2 active:scale-95"
+              disabled={loading || apiUnavailable}
+              className="px-6 py-2.5 text-xs font-semibold rounded-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-xl shadow-blue-600/30 transition flex items-center space-x-2 active:scale-95"
             >
               {loading ? (
                 <>

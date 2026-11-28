@@ -16,7 +16,11 @@ import Visualizations from './Visualizations';
 import ResultsTable from './ResultsTable';
 import TopSuspiciousTable from './TopSuspiciousTable';
 
-export default function CsvPrediction() {
+export default function CsvPrediction({
+  apiUnavailable = false,
+  unavailableReason = '',
+  versionLabel = '',
+}) {
   const [file, setFile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -150,9 +154,15 @@ export default function CsvPrediction() {
 
         {/* Boutons d'action */}
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 pt-5 border-t border-zinc-800">
-          <div className="flex items-center space-x-2 text-xs text-zinc-400">
-            <FileText className="w-4 h-4 text-zinc-500" />
-            <span>{file ? `Sélectionné : ${file.name}` : 'Aucun fichier sélectionné'}</span>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-xs text-zinc-400">
+            <span className="flex items-center space-x-2">
+              <FileText className="w-4 h-4 text-zinc-500" />
+              <span>{file ? `Sélectionné : ${file.name}` : 'Aucun fichier sélectionné'}</span>
+            </span>
+            <span className="font-mono text-[11px] text-zinc-500">
+              ({versionLabel ? `${versionLabel} • ` : ''}9 variables • 50 Mo max
+              {apiUnavailable && unavailableReason ? ` — ${unavailableReason}` : ''})
+            </span>
           </div>
 
           <div className="flex items-center space-x-3">
@@ -160,8 +170,8 @@ export default function CsvPrediction() {
               <button
                 type="button"
                 onClick={handleDownload}
-                disabled={downloading}
-                className="px-5 py-2.5 text-xs font-semibold rounded-full bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800 transition flex items-center space-x-2 active:scale-95"
+                disabled={downloading || apiUnavailable}
+                className="px-5 py-2.5 text-xs font-semibold rounded-full bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-zinc-200 border border-zinc-800 transition flex items-center space-x-2 active:scale-95"
               >
                 {downloading ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -175,8 +185,8 @@ export default function CsvPrediction() {
             <button
               type="button"
               onClick={handleAnalyze}
-              disabled={!file || loading}
-              className="px-6 py-2.5 text-xs font-semibold rounded-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white shadow-xl shadow-blue-600/30 transition flex items-center space-x-2 active:scale-95"
+              disabled={!file || loading || apiUnavailable}
+              className="px-6 py-2.5 text-xs font-semibold rounded-full bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-xl shadow-blue-600/30 transition flex items-center space-x-2 active:scale-95"
             >
               {loading ? (
                 <>

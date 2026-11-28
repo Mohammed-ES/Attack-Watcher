@@ -58,7 +58,7 @@ export default function App() {
         <GlobalAsciiCanvas />
 
         {/* 2. HERO SECTION : Detection That Scales */}
-        <HeroSection onLaunchConsole={scrollToConsole} />
+        <HeroSection onLaunchConsole={scrollToConsole} modelInfo={modelInfo} />
 
         {/* 3. Section "How it works" */}
         <HowItWorksSection />
@@ -66,8 +66,8 @@ export default function App() {
         {/* 4. Section "Intelligence at every layer" */}
         <FeaturesGridSection />
 
-        {/* 5. Section Métriques réelles et Évaluation Modèle */}
-        <BenchmarkSection />
+        {/* 5. Section Limites et performances */}
+        <BenchmarkSection initialModelInfo={modelInfo} />
 
         {/* 6. Console d'analyse (Saisie Manuelle 9 features & Analyse CSV) */}
         <ConsoleSection featuresMetadata={modelInfo} />

@@ -2,7 +2,7 @@ import { motion } from 'framer-motion';
 import { ArrowRight, FileText } from 'lucide-react';
 import HeroBeam from './HeroBeam';
 
-export default function HeroSection({ onLaunchConsole }) {
+export default function HeroSection({ onLaunchConsole, modelInfo }) {
   const scrollTo = (id) => {
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: 'smooth' });
@@ -18,6 +18,21 @@ export default function HeroSection({ onLaunchConsole }) {
 
       {/* 2. Contenu de premier plan agrandi et positionné avec aisance */}
       <div className="relative max-w-4xl mx-auto px-4 sm:px-6 z-20 space-y-8">
+        {/* Ligne de statut : Prototype de recherche + version lue depuis /api/model-info */}
+        <div
+          role="status"
+          aria-live="polite"
+          className="inline-flex flex-wrap items-center justify-center gap-2 px-4 py-1.5 rounded-full bg-zinc-950/80 border border-zinc-800 text-xs font-mono text-zinc-300 backdrop-blur-md"
+        >
+          <span>Prototype de recherche, non valide en production</span>
+          {modelInfo?.version && (
+            <>
+              <span className="text-zinc-600">•</span>
+              <span className="text-blue-400 font-semibold">Version {modelInfo.version}</span>
+            </>
+          )}
+        </div>
+
         {/* Titre Principal Majestueux */}
         <motion.h1
           initial={{ opacity: 0, y: 25 }}
@@ -25,7 +40,7 @@ export default function HeroSection({ onLaunchConsole }) {
           transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
           className="text-5xl sm:text-7xl md:text-8xl font-extrabold tracking-tight text-white leading-[1.04] drop-shadow-2xl"
         >
-          Détection DDoS par Machine Learning.
+          Détection DDoS par Machine Learning
         </motion.h1>
 
         {/* Sous-titre épuré, centré et net, complètement dégagé des lignes lumineuses */}

@@ -73,10 +73,16 @@ export default function Navbar({ onNavigateToConsole }) {
             Fonctionnement
           </button>
           <button
+            onClick={() => scrollTo('capabilities')}
+            className="hover:text-white transition"
+          >
+            Fonctionnalités
+          </button>
+          <button
             onClick={() => scrollTo('model-info')}
             className="hover:text-white transition"
           >
-            Pipeline & Modèles
+            Limites & Performances
           </button>
           <button
             onClick={() => scrollTo('console')}
@@ -141,10 +147,16 @@ export default function Navbar({ onNavigateToConsole }) {
             Fonctionnement
           </button>
           <button
+            onClick={() => scrollTo('capabilities')}
+            className="text-left text-sm text-neutral-300 hover:text-white"
+          >
+            Fonctionnalités
+          </button>
+          <button
             onClick={() => scrollTo('model-info')}
             className="text-left text-sm text-neutral-300 hover:text-white"
           >
-            Pipeline & Modèles
+            Limites & Performances
           </button>
           <button
             onClick={() => scrollTo('console')}
