@@ -1,25 +1,154 @@
 """
-Gestion côté serveur des jetons étudiants révocables et du suivi anonymisé (tp_events).
-Utilise SQLite avec hachage SHA-256 des jetons. Aucun nom d'étudiant n'est stocké.
+Vérification OAuth Google (tokeninfo), validation du code de séance temporaire,
+calcul de l'empreinte anonymisée SHA-256(sub + SEANCE_SALT) et suivi SQLite (tp_events).
+Aucune adresse e-mail ni identifiant en clair n'est stocké, journalisé ou renvoyé.
 """
 
 from __future__ import annotations
 
 import datetime as _dt
 import hashlib
+import hmac
+import json
 import sqlite3
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from backend.app.config import settings
+from backend.app.config import (
+    HTTP_STATUS_OK,
+    REQUIRED_OAUTH_SCOPES,
+    STATS_WINDOW_HOURS,
+    settings,
+)
 
 _UTC = getattr(_dt, "UTC", None) or timezone(timedelta(0))
 
+EVENT_VERIFY_OK = "verify_ok"
+EVENT_VERIFY_ERROR = "verify_error"
+EVENT_SUBMIT_OK = "submit_ok"
+EVENT_TRAIN_DOWNLOAD_OK = "train_download_ok"
+VALID_TP_EVENTS: tuple[str, ...] = (
+    EVENT_VERIFY_OK,
+    EVENT_VERIFY_ERROR,
+    EVENT_SUBMIT_OK,
+    EVENT_TRAIN_DOWNLOAD_OK,
+)
 
-def hash_token(raw_token: str) -> str:
-    """Retourne le hash SHA-256 hexadécimal d'un jeton."""
-    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+class SeanceNotConfiguredError(RuntimeError):
+    """Erreur levée lorsque le sel de séance SEANCE_SALT n'est pas configuré."""
+
+
+def compute_fingerprint(stable_id: str, salt: str | None = None) -> str:
+    """
+    Calcule l'empreinte interne SHA-256 de (identifiant stable + SEANCE_SALT).
+    Lève SeanceNotConfiguredError si SEANCE_SALT est vide.
+    """
+    clean_id = stable_id.strip()
+    if not clean_id:
+        raise ValueError("Identifiant stable manquant.")
+    raw_salt = settings.SEANCE_SALT if salt is None else salt
+    clean_salt = raw_salt.strip()
+    if not clean_salt:
+        raise SeanceNotConfiguredError("Configuration de séance incomplète.")
+    payload = f"{clean_id}{clean_salt}".encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def verify_google_access_token(access_token: str) -> str:
+    """
+    Valide un jeton OAuth Google auprès de l'endpoint tokeninfo configuré.
+    Vérifie HTTP 200, non-expiration, email_verified=true, permissions openid et email,
+    et extrait l'identifiant stable sub (ou user_id à défaut).
+    Retourne uniquement l'identifiant stable (str). Lève ValueError en cas d'échec.
+    """
+    token_clean = access_token.strip()
+    if not token_clean:
+        raise ValueError("Jeton OAuth manquant.")
+
+    query = urllib.parse.urlencode({"access_token": token_clean})
+    url = f"{settings.GOOGLE_TOKENINFO_URL}?{query}"
+
+    try:
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(
+            req, timeout=settings.GOOGLE_TOKENINFO_TIMEOUT_SECONDS
+        ) as resp:
+            if resp.status != HTTP_STATUS_OK:
+                raise ValueError("Jeton OAuth Google invalide.")
+            payload = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        raise ValueError("Jeton OAuth Google invalide ou expiré.") from exc
+
+    if not isinstance(payload, dict) or "error" in payload:
+        raise ValueError("Jeton OAuth Google invalide.")
+
+    expires_in = payload.get("expires_in")
+    if expires_in is not None:
+        try:
+            if int(expires_in) <= 0:
+                raise ValueError("Jeton OAuth Google expiré.")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Jeton OAuth Google invalide.") from exc
+
+    email_verified = payload.get("email_verified")
+    is_verified = email_verified is True or str(email_verified).lower() == "true"
+    if not is_verified:
+        raise ValueError("Compte Google non vérifié.")
+
+    scopes = set(str(payload.get("scope") or "").lower().split())
+    if not REQUIRED_OAUTH_SCOPES.issubset(scopes):
+        raise ValueError("Permissions OAuth insuffisantes.")
+
+    stable_id = str(payload.get("sub") or payload.get("user_id") or "").strip()
+    if not stable_id:
+        raise ValueError("Identifiant stable absent du jeton.")
+
+    return stable_id
+
+
+def _parse_iso_utc(raw_iso: str) -> datetime:
+    cleaned = raw_iso.strip()
+    if not cleaned:
+        raise ValueError("Date d'expiration absente.")
+    if cleaned.endswith(("Z", "z")):
+        cleaned = f"{cleaned[:-1]}+00:00"
+    dt_val = datetime.fromisoformat(cleaned)
+    if dt_val.tzinfo is None:
+        return dt_val.replace(tzinfo=_UTC)
+    return dt_val.astimezone(_UTC)
+
+
+def verify_seance_code(provided_code: str | None) -> None:
+    """
+    Vérifie le code de séance (comparaison à temps constant après strip et majuscules)
+    et la date limite SEANCE_VALID_UNTIL (ISO 8601 UTC).
+    Lève PermissionError si la séance n'est pas configurée, est expirée ou si le code est faux.
+    """
+    expected_code = settings.SEANCE_CODE.strip().upper()
+    valid_until_raw = settings.SEANCE_VALID_UNTIL.strip()
+
+    if not expected_code or not valid_until_raw:
+        raise PermissionError("Séance non configurée.")
+
+    try:
+        valid_until_dt = _parse_iso_utc(valid_until_raw)
+    except ValueError as exc:
+        raise PermissionError("Configuration de séance invalide.") from exc
+
+    if datetime.now(_UTC) > valid_until_dt:
+        raise PermissionError("Séance expirée.")
+
+    if not provided_code or not provided_code.strip():
+        raise PermissionError("Code de séance manquant.")
+
+    candidate = provided_code.strip().upper()
+    if not hmac.compare_digest(candidate, expected_code):
+        raise PermissionError("Code de séance invalide.")
 
 
 def _get_connection(db_path: Path | None = None) -> sqlite3.Connection:
@@ -31,39 +160,33 @@ def _get_connection(db_path: Path | None = None) -> sqlite3.Connection:
 
 
 def init_tp_db(db_path: Path | None = None) -> None:
-    """Initialise les tables student_tokens et tp_events, et enregistre STUDENT_TOKENS."""
+    """Initialise la table tp_events contenant uniquement l'empreinte, le type et la date."""
+    allowed_events_sql = ", ".join(f"'{evt}'" for evt in VALID_TP_EVENTS)
     with _get_connection(db_path) as conn:
         conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS student_tokens (
-                token_hash TEXT PRIMARY KEY,
-                revoked INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL,
-                revoked_at TEXT
-            )
-            """
-        )
-        conn.execute(
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS tp_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 token_hash TEXT NOT NULL,
-                type TEXT NOT NULL CHECK(type IN ('verify_ok', 'verify_error', 'submit_ok', 'train_download_ok')),
+                type TEXT NOT NULL CHECK(type IN ({allowed_events_sql})),
                 created_at TEXT NOT NULL
             )
             """
         )
-        # Migration transparente si une ancienne table tp_events existe sans 'train_download_ok'
         schema_row = conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tp_events'"
         ).fetchone()
-        if schema_row and schema_row["sql"] and "train_download_ok" not in schema_row["sql"]:
+        if (
+            schema_row
+            and schema_row["sql"]
+            and EVENT_TRAIN_DOWNLOAD_OK not in schema_row["sql"]
+        ):
             conn.execute(
-                """
+                f"""
                 CREATE TABLE tp_events_new (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     token_hash TEXT NOT NULL,
-                    type TEXT NOT NULL CHECK(type IN ('verify_ok', 'verify_error', 'submit_ok', 'train_download_ok')),
+                    type TEXT NOT NULL CHECK(type IN ({allowed_events_sql})),
                     created_at TEXT NOT NULL
                 )
                 """
@@ -80,70 +203,11 @@ def init_tp_db(db_path: Path | None = None) -> None:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_tp_events_token_date ON tp_events(token_hash, created_at)"
         )
-
-        # Provisionnement initial depuis STUDENT_TOKENS (sans réactiver un jeton déjà révoqué)
-        raw_tokens = settings.STUDENT_TOKENS.strip()
-        if raw_tokens:
-            now = datetime.now(_UTC).isoformat()
-            for tok in (t.strip() for t in raw_tokens.split(",") if t.strip()):
-                t_hash = hash_token(tok)
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO student_tokens (token_hash, revoked, created_at)
-                    VALUES (?, 0, ?)
-                    """,
-                    (t_hash, now),
-                )
         conn.commit()
 
 
-def register_student_token(raw_token: str, db_path: Path | None = None) -> str:
-    """Enregistre ou réactive un jeton étudiant et retourne son token_hash."""
-    init_tp_db(db_path)
-    t_hash = hash_token(raw_token)
-    now = datetime.now(_UTC).isoformat()
-    with _get_connection(db_path) as conn:
-        conn.execute(
-            """
-            INSERT INTO student_tokens (token_hash, revoked, created_at, revoked_at)
-            VALUES (?, 0, ?, NULL)
-            ON CONFLICT(token_hash) DO UPDATE SET revoked = 0, revoked_at = NULL
-            """,
-            (t_hash, now),
-        )
-        conn.commit()
-    return t_hash
-
-
-def revoke_student_token(raw_token: str, db_path: Path | None = None) -> None:
-    """Révoque un jeton étudiant."""
-    init_tp_db(db_path)
-    t_hash = hash_token(raw_token)
-    now = datetime.now(_UTC).isoformat()
-    with _get_connection(db_path) as conn:
-        conn.execute(
-            "UPDATE student_tokens SET revoked = 1, revoked_at = ? WHERE token_hash = ?",
-            (now, t_hash),
-        )
-        conn.commit()
-
-
-def is_valid_student_token(raw_token: str, db_path: Path | None = None) -> bool:
-    """Vérifie qu'un jeton existe et n'est pas révoqué."""
-    if not raw_token or not raw_token.strip():
-        return False
-    init_tp_db(db_path)
-    t_hash = hash_token(raw_token.strip())
-    with _get_connection(db_path) as conn:
-        row = conn.execute(
-            "SELECT revoked FROM student_tokens WHERE token_hash = ?",
-            (t_hash,),
-        ).fetchone()
-    return row is not None and int(row["revoked"]) == 0
-
-
-def count_daily_submits(token_hash: str, db_path: Path | None = None) -> int:
-    """Compte les soumissions 'submit_ok' du jour UTC courant pour un token_hash."""
+def count_daily_submits(fingerprint: str, db_path: Path | None = None) -> int:
+    """Compte les soumissions du jour UTC courant pour une empreinte."""
     init_tp_db(db_path)
     today_prefix = datetime.now(_UTC).strftime("%Y-%m-%d")
     with _get_connection(db_path) as conn:
@@ -151,25 +215,25 @@ def count_daily_submits(token_hash: str, db_path: Path | None = None) -> int:
             """
             SELECT COUNT(*) AS cnt
             FROM tp_events
-            WHERE token_hash = ? AND type = 'submit_ok' AND created_at LIKE ?
+            WHERE token_hash = ? AND type = ? AND created_at LIKE ?
             """,
-            (token_hash, f"{today_prefix}%"),
+            (fingerprint, EVENT_SUBMIT_OK, f"{today_prefix}%"),
         ).fetchone()
     return int(row["cnt"]) if row else 0
 
 
 def record_tp_event(
-    token_hash: str,
+    fingerprint: str,
     event_type: str,
     db_path: Path | None = None,
 ) -> None:
-    """Enregistre un événement anonymisé dans tp_events (aucun nom d'étudiant)."""
+    """Enregistre un événement anonymisé dans tp_events."""
     init_tp_db(db_path)
     now = datetime.now(_UTC).isoformat()
     with _get_connection(db_path) as conn:
         conn.execute(
             "INSERT INTO tp_events (token_hash, type, created_at) VALUES (?, ?, ?)",
-            (token_hash, event_type, now),
+            (fingerprint, event_type, now),
         )
         conn.commit()
 
@@ -177,19 +241,23 @@ def record_tp_event(
 def get_tp_stats(db_path: Path | None = None) -> dict[str, Any]:
     """Calcule les statistiques agrégées des événements TP pour /api/admin/tp-stats."""
     init_tp_db(db_path)
-    since_24h = (datetime.now(_UTC) - timedelta(hours=24)).isoformat()
+    since_24h = (datetime.now(_UTC) - timedelta(hours=STATS_WINDOW_HOURS)).isoformat()
     with _get_connection(db_path) as conn:
         distinct_row = conn.execute(
-            "SELECT COUNT(DISTINCT token_hash) AS cnt FROM tp_events WHERE type = 'verify_ok'"
+            "SELECT COUNT(DISTINCT token_hash) AS cnt FROM tp_events WHERE type = ?",
+            (EVENT_VERIFY_OK,),
         ).fetchone()
         verify_ok_row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM tp_events WHERE type = 'verify_ok'"
+            "SELECT COUNT(*) AS cnt FROM tp_events WHERE type = ?",
+            (EVENT_VERIFY_OK,),
         ).fetchone()
         verify_err_row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM tp_events WHERE type = 'verify_error'"
+            "SELECT COUNT(*) AS cnt FROM tp_events WHERE type = ?",
+            (EVENT_VERIFY_ERROR,),
         ).fetchone()
         submit_ok_row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM tp_events WHERE type = 'submit_ok'"
+            "SELECT COUNT(*) AS cnt FROM tp_events WHERE type = ?",
+            (EVENT_SUBMIT_OK,),
         ).fetchone()
         last_24h_rows = conn.execute(
             """
@@ -201,7 +269,11 @@ def get_tp_stats(db_path: Path | None = None) -> dict[str, Any]:
             (since_24h,),
         ).fetchall()
 
-    last_24h_map = {"verify_ok": 0, "verify_error": 0, "submit_ok": 0}
+    last_24h_map = {
+        EVENT_VERIFY_OK: 0,
+        EVENT_VERIFY_ERROR: 0,
+        EVENT_SUBMIT_OK: 0,
+    }
     for row in last_24h_rows:
         if row["type"] in last_24h_map:
             last_24h_map[row["type"]] = int(row["cnt"])
@@ -216,9 +288,9 @@ def get_tp_stats(db_path: Path | None = None) -> dict[str, Any]:
         "total_errors": total_verify_error,
         "total_submits": total_submit_ok,
         "last_24h": {
-            "verify_ok": last_24h_map["verify_ok"],
-            "verify_error": last_24h_map["verify_error"],
-            "submit_ok": last_24h_map["submit_ok"],
+            EVENT_VERIFY_OK: last_24h_map[EVENT_VERIFY_OK],
+            EVENT_VERIFY_ERROR: last_24h_map[EVENT_VERIFY_ERROR],
+            EVENT_SUBMIT_OK: last_24h_map[EVENT_SUBMIT_OK],
             "total": sum(last_24h_map.values()),
         },
     }

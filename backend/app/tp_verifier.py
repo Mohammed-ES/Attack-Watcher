@@ -15,10 +15,16 @@ import joblib
 import numpy as np
 import pandas as pd
 
+from backend.app.config import (
+    CONFIDENCE_PRECISION_DIGITS,
+    EXPECTED_SKLEARN_VERSION,
+    METRIC_TOLERANCE,
+    PERCENT_MULTIPLIER,
+    PERCENTAGE_PRECISION_DIGITS,
+)
 from backend.app.predictor import AttackPredictor, FeatureValidationError
 
-EXPECTED_SKLEARN_VERSION = "1.6.1"
-TOLERANCE = 0.0001
+TOLERANCE = METRIC_TOLERANCE
 METRIC_BLOCKS: tuple[tuple[str, str], ...] = (
     ("partie3_modele_etudiant", "Partie 3 — Modèle de l'étudiant"),
     ("partie4_modele_projet", "Partie 4 — Modèle du projet"),
@@ -84,20 +90,18 @@ def verify_tp_submission(
     Exécute les 5 étapes de vérification sur les fichiers TP envoyés en mémoire.
     Lève FeatureValidationError (422) si le JSON est illisible ou si le CSV a des colonnes manquantes.
     """
-    # Lecture et parsing JSON
     try:
         data = json.loads(json_bytes.decode("utf-8"))
-    except Exception as exc:
-        raise FeatureValidationError(f"Fichier JSON invalide ou illisible : {exc}") from exc
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise FeatureValidationError("Fichier JSON invalide ou illisible.") from exc
 
     if not isinstance(data, dict):
         raise FeatureValidationError("Le fichier JSON doit contenir un objet à la racine.")
 
-    # Lecture et validation des colonnes CSV
     try:
         df = pd.read_csv(io.BytesIO(csv_bytes), low_memory=False)
-    except Exception as exc:
-        raise FeatureValidationError(f"Impossible de lire le fichier CSV : {exc}") from exc
+    except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+        raise FeatureValidationError("Impossible de lire le fichier CSV fourni.") from exc
 
     if df.empty:
         raise FeatureValidationError("Le fichier CSV fourni est vide.")
@@ -113,7 +117,6 @@ def verify_tp_submission(
 
     checks: list[dict[str, Any]] = []
 
-    # 1. Schéma du JSON : clés obligatoires, types, valeurs entre 0 et 1 pour les taux
     schema_errors: list[str] = []
     required_top_keys = [
         "sklearn_version",
@@ -161,7 +164,6 @@ def verify_tp_submission(
         ),
     })
 
-    # 2. Cohérence interne : recall = vp/(vp+fn) et taux_fp = fp/(fp+vn) à 0,0001 près
     for block_key, block_label in METRIC_BLOCKS:
         block = data.get(block_key)
         if not isinstance(block, dict) or not all(
@@ -214,7 +216,6 @@ def verify_tp_submission(
             ),
         })
 
-    # 3. Modèle utilisé : rechargement model.joblib, comparaison avec pred_projet et matrice partie4
     X = df[predictor.feature_names].copy()
     for col in predictor.feature_names:
         X[col] = pd.to_numeric(X[col], errors="coerce")
@@ -227,7 +228,11 @@ def verify_tp_submission(
     total_rows = len(df)
     matching_rows = int(np.sum(model_preds == student_preds))
     repro_ok = matching_rows == total_rows
-    repro_pct = round((matching_rows / total_rows) * 100.0, 2) if total_rows > 0 else 0.0
+    repro_pct = (
+        round((matching_rows / total_rows) * PERCENT_MULTIPLIER, CONFIDENCE_PRECISION_DIGITS)
+        if total_rows > 0
+        else 0.0
+    )
 
     checks.append({
         "id": "reproductibilite_modele",
@@ -242,7 +247,6 @@ def verify_tp_submission(
         ),
     })
 
-    # Recalcul de la matrice de confusion à partir de Label (BENIGN = 0, autre = 1)
     labels_clean = df["Label"].astype(str).str.strip().str.upper()
     y_true = np.where(labels_clean == "BENIGN", 0, 1)
 
@@ -282,7 +286,6 @@ def verify_tp_submission(
         "detail": cm_detail,
     })
 
-    # 4. Avertissement si sklearn_version diffère de 1.6.1
     declared_sklearn = str(data.get("sklearn_version", "")).strip()
     sklearn_ok = declared_sklearn == EXPECTED_SKLEARN_VERSION
     checks.append({
@@ -298,7 +301,6 @@ def verify_tp_submission(
         ),
     })
 
-    # 5. Signalement des champs partie7_application laissés vides
     p7 = data.get("partie7_application")
     empty_p7_fields: list[str] = []
     if not isinstance(p7, dict) or len(p7) == 0:
@@ -324,13 +326,15 @@ def verify_tp_submission(
         "detail": p7_detail,
     })
 
-    # Score sur les critères numériques uniquement
     numeric_checks = [c for c in checks if c["numeric"]]
     score = sum(1 for c in numeric_checks if c["passed"])
     max_score = len(numeric_checks)
-    percentage = round((score / max_score) * 100.0, 1) if max_score > 0 else 0.0
+    percentage = (
+        round((score / max_score) * PERCENT_MULTIPLIER, PERCENTAGE_PRECISION_DIGITS)
+        if max_score > 0
+        else 0.0
+    )
 
-    # Extraction des métriques par partie pour affichage UI (aucune valeur codée en dur)
     metrics_by_part: list[dict[str, Any]] = []
     for block_key, block_label in METRIC_BLOCKS:
         block = data.get(block_key)

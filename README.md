@@ -169,20 +169,26 @@ Avec Python 3.13 et `scikit-learn==1.6.1`, `ml/artifacts/model.joblib` se charge
 
 #### Variables d'environnement et persistance (Hugging Face Spaces / Docker)
 
-| Variable | Description | Défaut |
-| :--- | :--- | :--- |
-| `PORT` | Port d'écoute d'Uvicorn dans le conteneur Docker | `7860` |
-| `CORS_ORIGINS` | Origine(s) CORS autorisée(s), séparées par des virgules (ex: domaine Vercel). Aucune origine par défaut en production. | `""` |
-| `TP_LABELS_PATH` | Chemin absolu vers le fichier secret (CSV/JSON) contenant les étiquettes du jeu de test TP (hors dépôt) | `""` |
-| `TP_LABELS_JSON` | Contenu CSV ou JSON des étiquettes injecté directement via secret d'environnement (alternatif à `TP_LABELS_PATH`) | `""` |
-| `ADMIN_TOKEN` | Jeton secret requis pour accéder à `GET /api/admin/tp-stats` | `""` |
-| `STUDENT_TOKENS` | Liste des jetons étudiants actifs, séparés par des virgules (fournis via secrets) | `""` |
-| `TP_DB_PATH` | Chemin vers la base SQLite des jetons révocables et événements `tp_events` | `data/tp_tracking.db` |
+| Variable | Description |
+| :--- | :--- |
+| `SEANCE_CODE` | Code de séance temporaire requis dans l'en-tête `X-Code-Seance` |
+| `SEANCE_VALID_UNTIL` | Date et heure d'expiration de la séance au format ISO 8601 UTC |
+| `SEANCE_SALT` | Sel secret utilisé pour dériver l'empreinte interne SHA-256 à partir de l'identifiant stable Google (`sub`) |
+| `ADMIN_TOKEN` | Jeton secret requis pour accéder à `GET /api/admin/tp-stats` |
+| `HF_TOKEN` | Jeton Hugging Face (lecture seule) pour télécharger l'échantillon d'entraînement depuis le dataset privé |
+| `TP_TRAIN_REPO` | Identifiant du dépôt dataset Hugging Face privé contenant l'échantillon d'entraînement |
+| `TP_TRAIN_FILE` | Nom du fichier CSV d'entraînement dans le dataset privé |
+| `TP_LABELS_JSON` | Contenu JSON ou CSV des étiquettes du jeu de test TP injecté via secret d'environnement |
+| `CORS_ORIGINS` | Origine(s) CORS autorisée(s), séparées par des virgules (aucune origine par défaut en production) |
+| `TP_DB_PATH` | Chemin vers la base SQLite des événements anonymisés `tp_events` |
+
+> **Authentification Google Colab & code de séance** :  
+> Les routes étudiantes (`GET /api/tp/train-sample`, `GET /api/tp/test-features`, `POST /api/tp/submit`) exigent un jeton OAuth Google valide (`Authorization: Bearer <token>`) contenant les permissions `openid` et `email` ainsi que l'en-tête `X-Code-Seance`. L'identité interne est dérivée uniquement du champ stable `sub` salé par `SEANCE_SALT` (aucune adresse e-mail n'est utilisée, stockée ou journalisée).  
+> Le jeton OAuth Google généré dans Colab expire après environ une heure : en cas de réponse HTTP `401` après ce délai, l'étudiant relance simplement la cellule de configuration dans son notebook pour obtenir un nouveau jeton tout en conservant le même identifiant stable `sub` et le même sous-échantillon de test.
 
 > **Persistance sur disque éphémère (Hugging Face Spaces)** :  
-> Les jetons étudiants (`STUDENT_TOKENS`) et les étiquettes (`TP_LABELS_PATH` / `TP_LABELS_JSON`) proviennent exclusivement des variables d'environnement (secrets).  
 > Les événements `tp_events` et les compteurs quotidiens sont stockés dans SQLite (`TP_DB_PATH`) sur disque éphémère et peuvent être perdus lors d'un redémarrage du Space. L'endpoint `GET /api/admin/tp-stats` (protégé par `ADMIN_TOKEN`) renvoie un instantané JSON que l'enseignant peut sauvegarder.  
-> `/api/health` reste accessible sans jeton pour la supervision du fournisseur d'hébergement.
+> `/api/health` reste accessible sans authentification pour la supervision du fournisseur d'hébergement.
 > La limite d'import pour `/api/tp/verify` est fixée à **5 Mo** (`TP_MAX_UPLOAD_SIZE = 5 * 1024 * 1024`), contre **50 Mo** (`MAX_UPLOAD_SIZE = 50 * 1024 * 1024`) pour l'analyse par lot `/api/predict-csv`.
 
 L'API est accessible sur `http://localhost:8000`. La documentation OpenAPI Swagger est disponible sur `http://localhost:8000/docs`.

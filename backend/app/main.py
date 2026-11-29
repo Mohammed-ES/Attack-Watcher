@@ -22,7 +22,13 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.app.config import settings
+from backend.app.config import (
+    ANONYMOUS_ACTOR,
+    BEARER_PREFIX,
+    BYTES_PER_MB,
+    TRAIN_SAMPLE_FILENAME,
+    settings,
+)
 from backend.app.predictor import (
     AttackPredictor,
     FeatureValidationError,
@@ -43,12 +49,18 @@ from backend.app.schemas import (
 )
 from backend.app.tp_service import evaluate_student_submit, load_test_features
 from backend.app.tp_store import (
+    EVENT_SUBMIT_OK,
+    EVENT_TRAIN_DOWNLOAD_OK,
+    EVENT_VERIFY_ERROR,
+    EVENT_VERIFY_OK,
+    SeanceNotConfiguredError,
+    compute_fingerprint,
     count_daily_submits,
     get_tp_stats,
-    hash_token,
     init_tp_db,
-    is_valid_student_token,
     record_tp_event,
+    verify_google_access_token,
+    verify_seance_code,
 )
 from backend.app.tp_train import (
     TrainSampleNotConfiguredError,
@@ -61,15 +73,14 @@ predictor_service: AttackPredictor | None = None
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     """Initialise le moteur d'inférence et la base de suivi TP au démarrage."""
     global predictor_service
     init_tp_db()
     try:
         predictor_service = AttackPredictor()
-    except (ModelLoadError, FileNotFoundError, OSError) as exc:
+    except (ModelLoadError, FileNotFoundError, OSError):
         predictor_service = None
-        print(f"[Avertissement] Impossible de charger les artefacts ML au démarrage : {exc}")
     yield
 
 
@@ -80,7 +91,6 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Configuration CORS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
@@ -100,9 +110,10 @@ def get_predictor() -> AttackPredictor:
                 features_path=settings.FEATURES_PATH,
             )
         except (ModelLoadError, FileNotFoundError, OSError) as exc:
+            predictor_service = None
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"Le modèle ML n'est pas chargé ou indisponible : {exc}",
+                detail="Le modèle ML n'est pas chargé ou est indisponible.",
             ) from exc
 
     if not predictor_service.est_pret:
@@ -136,15 +147,11 @@ async def health_check() -> HealthResponse:
 
 @app.get(f"{settings.API_PREFIX}/model-info", response_model=ModelInfoResponse, tags=["Modèle ML"])
 async def get_model_info() -> ModelInfoResponse:
-    """
-    Lit features.json et renvoie la version, date_entrainement, features,
-    datasets_entrainement, dataset_test_externe, metriques_test_externe,
-    metriques_test_externe_normal_2017_seul et limitations.
-    """
+    """Lit features.json et renvoie les métadonnées, métriques externes et limitations."""
     pred = get_predictor()
     info = pred.model_info
     return ModelInfoResponse(
-        version=info.get("version", "1.3.0"),
+        version=info.get("version", settings.PROJECT_VERSION),
         date_entrainement=info.get("date_entrainement", ""),
         sklearn_version=info.get("sklearn_version"),
         modele=info.get("modele"),
@@ -166,27 +173,21 @@ async def get_model_info() -> ModelInfoResponse:
     tags=["Modèle ML"],
 )
 async def get_feature_importance() -> list[FeatureImportanceItem]:
-    """
-    Retourne les 9 features et leurs importances (feature_importances_)
-    extraites du classifieur RandomForest, triées par ordre décroissant.
-    """
+    """Retourne les 9 features et leurs importances triées par ordre décroissant."""
     pred = get_predictor()
     try:
         items = pred.obtenir_importances()
         return [FeatureImportanceItem(**item) for item in items]
-    except Exception as err:
+    except (RuntimeError, ValueError, AttributeError) as err:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Impossible d'extraire l'importance des variables : {err}",
+            detail="Impossible d'extraire l'importance des variables.",
         ) from err
 
 
 @app.post(f"{settings.API_PREFIX}/predict", response_model=SinglePredictionResponse, tags=["Inférence"])
 async def predict_single(payload: SinglePredictionRequest) -> SinglePredictionResponse:
-    """
-    Prédiction unitaire sur les 9 features réseau requises.
-    Retourne 'Normal' ou 'DDoS' et la probabilité DDoS via predict_proba.
-    """
+    """Prédiction unitaire sur les 9 features réseau requises."""
     pred = get_predictor()
     try:
         resultat = pred.predire_unitaire(payload.to_features_dict())
@@ -195,7 +196,8 @@ async def predict_single(payload: SinglePredictionRequest) -> SinglePredictionRe
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(err)) from err
     except (RuntimeError, ValueError) as err:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Erreur d'inférence : {err}"
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Erreur interne lors de l'inférence.",
         ) from err
 
 
@@ -203,31 +205,25 @@ async def predict_single(payload: SinglePredictionRequest) -> SinglePredictionRe
 async def predict_csv(
     file: Annotated[UploadFile, File(description="Fichier CSV de flux réseau")]
 ) -> CsvPredictionResponse:
-    """
-    Analyse un fichier CSV par lot (taille max: 50 Mo, réponse 413 si dépassée).
-    Valide la présence des 9 colonnes (réponse 422 avec liste des colonnes manquantes si absent).
-    Retourne total_rows, error_rows, normal_count, ddos_count et les lignes paginables.
-    """
+    """Analyse un fichier CSV par lot (taille max: 50 Mo, réponse 413 si dépassée)."""
     if not file.filename or not file.filename.endswith(".csv"):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Format de fichier invalide. Seuls les fichiers .csv sont acceptés.",
         )
 
-    # Vérification de la limite de 50 Mo avec réponse 413
     contenu = await file.read(settings.MAX_UPLOAD_SIZE + 1)
     if len(contenu) > settings.MAX_UPLOAD_SIZE:
+        max_mb = settings.MAX_UPLOAD_SIZE // BYTES_PER_MB
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=f"Fichier trop volumineux. La taille maximale autorisée est de {settings.MAX_UPLOAD_SIZE // (1024 * 1024)} Mo.",
+            detail=f"Fichier trop volumineux. La taille maximale autorisée est de {max_mb} Mo.",
         )
 
     pred = get_predictor()
 
     try:
-        summary, rows, top_suspicious, score_histogram, _ = pred.predire_csv(
-            contenu, nom_fichier=file.filename
-        )
+        summary, rows, top_suspicious, score_histogram, _ = pred.predire_csv(contenu)
         return CsvPredictionResponse(
             summary=summary,
             rows=rows,
@@ -240,7 +236,7 @@ async def predict_csv(
     except (RuntimeError, ValueError) as err:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Erreur lors du traitement du fichier CSV : {err}",
+            detail="Erreur lors du traitement du fichier CSV.",
         ) from err
 
 
@@ -248,10 +244,7 @@ async def predict_csv(
 async def download_annotated_csv(
     file: Annotated[UploadFile, File(description="Fichier CSV de flux réseau")]
 ) -> Response:
-    """
-    Traite le CSV et retourne le fichier enrichi avec les colonnes
-    Attack_Watcher_Prediction et DDoS_Probability en téléchargement (limite : 50 Mo).
-    """
+    """Traite le CSV et retourne le fichier enrichi en téléchargement (limite : 50 Mo)."""
     if not file.filename or not file.filename.endswith(".csv"):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -260,15 +253,16 @@ async def download_annotated_csv(
 
     contenu = await file.read(settings.MAX_UPLOAD_SIZE + 1)
     if len(contenu) > settings.MAX_UPLOAD_SIZE:
+        max_mb = settings.MAX_UPLOAD_SIZE // BYTES_PER_MB
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=f"Fichier trop volumineux. La taille maximale autorisée est de {settings.MAX_UPLOAD_SIZE // (1024 * 1024)} Mo.",
+            detail=f"Fichier trop volumineux. La taille maximale autorisée est de {max_mb} Mo.",
         )
 
     pred = get_predictor()
 
     try:
-        _, _, _, _, csv_str = pred.predire_csv(contenu, nom_fichier=file.filename)
+        _, _, _, _, csv_str = pred.predire_csv(contenu)
         nom_sortie = f"resultats_{file.filename}"
         return Response(
             content=csv_str,
@@ -278,34 +272,77 @@ async def download_annotated_csv(
     except FeatureValidationError as err:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(err)) from err
     except (RuntimeError, ValueError) as err:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(err)) from err
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Erreur lors de la génération du fichier annoté.",
+        ) from err
 
 
-def _extract_token(
-    authorization: str | None = Header(default=None),
-    x_student_token: str | None = Header(default=None),
-) -> str | None:
-    if x_student_token and x_student_token.strip():
-        return x_student_token.strip()
-    if authorization and authorization.lower().startswith("bearer "):
-        tok = authorization[7:].strip()
+def _extract_bearer_token(authorization: str | None) -> str | None:
+    if authorization and authorization.lower().startswith(BEARER_PREFIX):
+        tok = authorization[len(BEARER_PREFIX) :].strip()
         if tok:
             return tok
     return None
 
 
-def require_student_token(
+def require_seance_session(
     authorization: str | None = Header(default=None),
-    x_student_token: str | None = Header(default=None),
+    x_code_seance: str | None = Header(default=None, alias="X-Code-Seance"),
 ) -> str:
-    """Vérifie la présence et la validité (non révoquée) d'un jeton étudiant."""
-    raw_token = _extract_token(authorization=authorization, x_student_token=x_student_token)
-    if not raw_token or not is_valid_student_token(raw_token):
+    """
+    Dépendance unique d'authentification étudiante :
+    1. Vérifie le jeton OAuth Google (401 si absent, invalide ou expiré).
+    2. Vérifie le code de séance X-Code-Seance et sa date limite (403 si absent, faux ou expiré).
+    3. Calcule l'empreinte interne SHA-256(sub + SEANCE_SALT) (503 si SEANCE_SALT est vide).
+    """
+    raw_token = _extract_bearer_token(authorization)
+    if not raw_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Jeton étudiant manquant, inconnu ou révoqué.",
+            detail="Jeton OAuth Google requis dans l'en-tête Authorization.",
         )
-    return raw_token
+
+    try:
+        stable_id = verify_google_access_token(raw_token)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Jeton OAuth Google invalide ou expiré.",
+        ) from None
+
+    try:
+        verify_seance_code(x_code_seance)
+    except PermissionError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Code de séance invalide ou séance fermée.",
+        ) from None
+
+    try:
+        return compute_fingerprint(stable_id)
+    except SeanceNotConfiguredError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Service de séance non configuré.",
+        ) from None
+
+
+def _resolve_verify_actor(authorization: str | None) -> str:
+    """
+    Résout l'identifiant anonymisé pour /api/tp/verify :
+    retourne l'empreinte SHA-256(sub + SEANCE_SALT) si un jeton OAuth Google valide
+    est fourni et que le sel est configuré, sinon ANONYMOUS_ACTOR.
+    Ne hache ni ne stocke jamais le jeton Bearer brut.
+    """
+    raw_token = _extract_bearer_token(authorization)
+    if not raw_token:
+        return ANONYMOUS_ACTOR
+    try:
+        stable_id = verify_google_access_token(raw_token)
+        return compute_fingerprint(stable_id)
+    except (ValueError, SeanceNotConfiguredError):
+        return ANONYMOUS_ACTOR
 
 
 def require_admin_token(
@@ -317,13 +354,13 @@ def require_admin_token(
     provided = None
     if x_admin_token and x_admin_token.strip():
         provided = x_admin_token.strip()
-    elif authorization and authorization.lower().startswith("bearer "):
-        provided = authorization[7:].strip()
+    else:
+        provided = _extract_bearer_token(authorization)
 
     if not expected or not provided or not hmac.compare_digest(provided, expected):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Accès administrateur refusé : ADMIN_TOKEN invalide ou manquant.",
+            detail="Accès administrateur refusé.",
         )
 
 
@@ -332,60 +369,55 @@ async def verify_tp(
     json_file: Annotated[UploadFile, File(description="Fichier JSON resultats_TP_NOM.json")],
     csv_file: Annotated[UploadFile, File(description="Fichier CSV predictions_TP_NOM.csv")],
     authorization: str | None = Header(default=None),
-    x_student_token: str | None = Header(default=None),
 ) -> TpVerifyResponse:
-    """
-    Vérifie un rendu de TP étudiant (resultats_TP_NOM.json + predictions_TP_NOM.csv) :
-    schéma JSON, cohérence interne, reproductibilité avec model.joblib,
-    version scikit-learn et champs partie7_application.
-    Aucun fichier n'est conservé après vérification.
-    """
-    raw_token = _extract_token(authorization=authorization, x_student_token=x_student_token)
-    actor_hash = hash_token(raw_token if raw_token else "anonymous")
+    """Vérifie un rendu de TP étudiant (resultats_TP_NOM.json + predictions_TP_NOM.csv)."""
+    actor_id = _resolve_verify_actor(authorization)
 
     if not json_file.filename or not json_file.filename.lower().endswith(".json"):
-        record_tp_event(actor_hash, "verify_error")
+        record_tp_event(actor_id, EVENT_VERIFY_ERROR)
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Format invalide pour json_file. Un fichier .json est attendu.",
         )
     if not csv_file.filename or not csv_file.filename.lower().endswith(".csv"):
-        record_tp_event(actor_hash, "verify_error")
+        record_tp_event(actor_id, EVENT_VERIFY_ERROR)
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Format invalide pour csv_file. Un fichier .csv est attendu.",
         )
 
+    max_tp_mb = settings.TP_MAX_UPLOAD_SIZE // BYTES_PER_MB
+
     json_bytes = await json_file.read(settings.TP_MAX_UPLOAD_SIZE + 1)
     if len(json_bytes) > settings.TP_MAX_UPLOAD_SIZE:
-        record_tp_event(actor_hash, "verify_error")
+        record_tp_event(actor_id, EVENT_VERIFY_ERROR)
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=f"Fichier JSON trop volumineux. La taille maximale autorisée pour le TP est de {settings.TP_MAX_UPLOAD_SIZE // (1024 * 1024)} Mo.",
+            detail=f"Fichier JSON trop volumineux. La taille maximale autorisée pour le TP est de {max_tp_mb} Mo.",
         )
 
     csv_bytes = await csv_file.read(settings.TP_MAX_UPLOAD_SIZE + 1)
     if len(csv_bytes) > settings.TP_MAX_UPLOAD_SIZE:
-        record_tp_event(actor_hash, "verify_error")
+        record_tp_event(actor_id, EVENT_VERIFY_ERROR)
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=f"Fichier CSV trop volumineux. La taille maximale autorisée pour le TP est de {settings.TP_MAX_UPLOAD_SIZE // (1024 * 1024)} Mo.",
+            detail=f"Fichier CSV trop volumineux. La taille maximale autorisée pour le TP est de {max_tp_mb} Mo.",
         )
 
     pred = get_predictor()
 
     try:
         report = verify_tp_submission(json_bytes, csv_bytes, pred)
-        record_tp_event(actor_hash, "verify_ok")
+        record_tp_event(actor_id, EVENT_VERIFY_OK)
         return TpVerifyResponse(**report)
     except FeatureValidationError as err:
-        record_tp_event(actor_hash, "verify_error")
+        record_tp_event(actor_id, EVENT_VERIFY_ERROR)
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(err)) from err
     except (RuntimeError, ValueError) as err:
-        record_tp_event(actor_hash, "verify_error")
+        record_tp_event(actor_id, EVENT_VERIFY_ERROR)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Erreur lors de la vérification du TP : {err}",
+            detail="Erreur lors de la vérification du TP.",
         ) from err
 
 
@@ -395,25 +427,29 @@ async def verify_tp(
     tags=["Vérification TP"],
 )
 async def get_tp_test_features(
-    _token: Annotated[str, Depends(require_student_token)],
+    fingerprint: Annotated[str, Depends(require_seance_session)],
 ) -> TpTestFeaturesResponse:
     """
-    Renvoie ~500 lignes du jeu de test avec un id et les 9 features uniquement.
-    Aucune étiquette, aucun Label, aucun Target.
+    Renvoie le sous-échantillon déterministe (150 lignes) associé à l'empreinte de l'étudiant
+    avec un id et les 9 features uniquement. Aucune étiquette, aucun Label, aucun Target.
     """
     pred = get_predictor()
     try:
-        rows = load_test_features(pred.feature_names, limit=500)
+        rows = load_test_features(
+            pred.feature_names,
+            fingerprint=fingerprint,
+            limit=settings.TP_STUDENT_SAMPLE_SIZE,
+        )
         return TpTestFeaturesResponse(
             count=len(rows),
             features=pred.feature_names,
             rows=rows,
         )
-    except FileNotFoundError as err:
+    except FileNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(err),
-        ) from err
+            detail="Jeu de test non configuré.",
+        ) from None
     except FeatureValidationError as err:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -426,11 +462,11 @@ async def get_tp_test_features(
     tags=["Vérification TP"],
 )
 async def get_tp_train_sample(
-    token: Annotated[str, Depends(require_student_token)],
+    fingerprint: Annotated[str, Depends(require_seance_session)],
 ) -> Response:
     """
     Télécharge l'échantillon d'entraînement CSV depuis le dataset privé Hugging Face.
-    Requiert un jeton étudiant valide (401 si absent, inconnu ou révoqué).
+    Protégé par l'authentification Google OAuth et le code de séance.
     """
     try:
         csv_bytes = get_train_sample_bytes()
@@ -440,12 +476,12 @@ async def get_tp_train_sample(
             detail=str(err),
         ) from None
 
-    record_tp_event(hash_token(token), "train_download_ok")
+    record_tp_event(fingerprint, EVENT_TRAIN_DOWNLOAD_OK)
     return Response(
         content=csv_bytes,
         media_type="text/csv",
         headers={
-            "Content-Disposition": "attachment; filename=echantillon_entrainement_2017.csv"
+            "Content-Disposition": f"attachment; filename={TRAIN_SAMPLE_FILENAME}"
         },
     )
 
@@ -457,31 +493,32 @@ async def get_tp_train_sample(
 )
 async def submit_tp_predictions(
     payload: TpSubmitRequest,
-    token: Annotated[str, Depends(require_student_token)],
+    fingerprint: Annotated[str, Depends(require_seance_session)],
 ) -> TpSubmitResponse:
     """
-    Évalue les prédictions étudiantes ({id, pred}) sur le jeu de test.
-    Limite : 5 soumissions par jour et par jeton (429 au-delà).
+    Évalue les prédictions étudiantes ({id, pred}) sur le sous-échantillon de l'étudiant.
+    Limite : 5 soumissions par jour UTC et par empreinte (429 au-delà).
     Renvoie uniquement recall, précision, F1 et taux de faux positifs.
     """
-    t_hash = hash_token(token)
-    if count_daily_submits(t_hash) >= settings.TP_DAILY_SUBMIT_LIMIT:
+    if count_daily_submits(fingerprint) >= settings.TP_DAILY_SUBMIT_LIMIT:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Limite quotidienne atteinte : 5 soumissions maximum par jour et par jeton.",
+            detail="Limite quotidienne de soumissions atteinte pour aujourd'hui.",
         )
 
     try:
         metrics = evaluate_student_submit(
-            [{"id": item.id, "pred": item.pred} for item in payload.predictions]
+            [{"id": item.id, "pred": item.pred} for item in payload.predictions],
+            fingerprint=fingerprint,
+            sample_size=settings.TP_STUDENT_SAMPLE_SIZE,
         )
-        record_tp_event(t_hash, "submit_ok")
+        record_tp_event(fingerprint, EVENT_SUBMIT_OK)
         return TpSubmitResponse(**metrics)
-    except FileNotFoundError as err:
+    except FileNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(err),
-        ) from err
+            detail="Jeu de test non configuré.",
+        ) from None
     except FeatureValidationError as err:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

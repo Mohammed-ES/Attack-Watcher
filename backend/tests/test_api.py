@@ -204,7 +204,6 @@ def test_predict_csv_size_limit_413(monkeypatch) -> None:
 def test_service_unavailable_503_when_model_not_ready(monkeypatch) -> None:
     """Vérifie que les endpoints de prédiction répondent 503 si le modèle n'est pas chargé."""
     monkeypatch.setattr(main_module, "predictor_service", None)
-    # Pour forcer get_predictor() à échouer au rechargement
     monkeypatch.setattr(settings, "MODEL_PATH", settings.ARTIFACTS_DIR / "non_existant.joblib")
 
     health_res = client.get("/api/health")
@@ -214,3 +213,39 @@ def test_service_unavailable_503_when_model_not_ready(monkeypatch) -> None:
 
     pred_res = client.post("/api/predict", json=BENIGN_PAYLOAD)
     assert pred_res.status_code == 503
+
+
+def test_corrupted_model_artifact_startup_degraded_and_503(tmp_path, monkeypatch) -> None:
+    """Vérifie que le démarrage avec un artefact joblib/pickle corrompu produit un état dégradé (model_loaded=false, 503) sans crash."""
+    corrupted_model = tmp_path / "corrupted_model.joblib"
+    corrupted_model.write_bytes(b"g0\n.")
+
+    monkeypatch.setattr(main_module, "predictor_service", None)
+    monkeypatch.setattr(settings, "MODEL_PATH", corrupted_model)
+
+    with TestClient(app) as degraded_client:
+        health_res = degraded_client.get("/api/health")
+        assert health_res.status_code == 200
+        health_data = health_res.json()
+        assert health_data["status"] == "degraded"
+        assert health_data["model_loaded"] is False
+
+        pred_res = degraded_client.post("/api/predict", json=BENIGN_PAYLOAD)
+        assert pred_res.status_code == 503
+
+
+def test_predict_csv_non_regression_small_valid_csv() -> None:
+    """Test de non-régression : /api/predict-csv répond 200 sur un petit CSV valide après modification de predire_csv."""
+    csv_content = (
+        "Flow Duration,Total Fwd Packets,Total Backward Packets,"
+        "Total Length of Fwd Packets,Total Length of Bwd Packets,Bwd Packet Length Std,"
+        "Flow Packets/s,Flow IAT Mean,ACK Flag Count\n"
+        "73752313,5,9,11613,62,5.3,0.19,5673254.0,1\n"
+    )
+    files = {"file": ("small_valid.csv", io.BytesIO(csv_content.encode("utf-8")), "text/csv")}
+    response = client.post("/api/predict-csv", files=files)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["filename"] == "small_valid.csv"
+    assert body["summary"]["total_rows"] == 1
+    assert len(body["rows"]) == 1

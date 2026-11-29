@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import pickle
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,29 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from backend.app.config import settings
+from backend.app.config import (
+    CONFIDENCE_PRECISION_DIGITS,
+    DEFAULT_CLASSES_MAP,
+    DEFAULT_MODEL_NAME,
+    EXPECTED_FEATURE_COUNT,
+    HISTOGRAM_BIN_COUNT,
+    IMPORTANCE_PRECISION_DIGITS,
+    METRIC_PRECISION_DIGITS,
+    PERCENT_MULTIPLIER,
+    TOP_SUSPICIOUS_LIMIT,
+    settings,
+)
+
+MODEL_LOAD_EXCEPTIONS = (
+    OSError,
+    ValueError,
+    RuntimeError,
+    ImportError,
+    AttributeError,
+    EOFError,
+    pickle.UnpicklingError,
+    json.JSONDecodeError,
+)
 
 
 class ModelLoadError(RuntimeError):
@@ -31,17 +54,19 @@ class AttackPredictor:
 
     def __init__(
         self,
-        model_path: Path = settings.MODEL_PATH,
-        features_path: Path = settings.FEATURES_PATH,
+        model_path: Path | None = None,
+        features_path: Path | None = None,
     ) -> None:
-        self.model_path = model_path
-        self.features_path = features_path
+        self.model_path = model_path if model_path is not None else settings.MODEL_PATH
+        self.features_path = (
+            features_path if features_path is not None else settings.FEATURES_PATH
+        )
 
         self.pipeline: Any = None
         self.model_info: dict[str, Any] = {}
         self.feature_names: list[str] = []
-        self.classes_map: dict[str, str] = {"0": "Normal", "1": "DDoS"}
-        self.nom_modele: str = "RandomForestClassifier (Pipeline avec SimpleImputer)"
+        self.classes_map: dict[str, str] = dict(DEFAULT_CLASSES_MAP)
+        self.nom_modele: str = DEFAULT_MODEL_NAME
 
         self.charger_artefacts()
 
@@ -53,26 +78,21 @@ class AttackPredictor:
             raise ModelLoadError(f"Fichier features.json introuvable : {self.features_path}")
 
         try:
-            # 1. Lecture des métadonnées officielles depuis features.json
             with open(self.features_path, "r", encoding="utf-8") as f:
                 self.model_info = json.load(f)
 
             self.feature_names = self.model_info.get("features", [])
-            self.classes_map = self.model_info.get("classes", {"0": "Normal", "1": "DDoS"})
-            self.nom_modele = self.model_info.get(
-                "modele", "RandomForestClassifier (Pipeline avec SimpleImputer)"
-            )
-
-            # 2. Chargement de la pipeline scikit-learn (SimpleImputer + RandomForestClassifier)
+            self.classes_map = self.model_info.get("classes", dict(DEFAULT_CLASSES_MAP))
+            self.nom_modele = self.model_info.get("modele", DEFAULT_MODEL_NAME)
             self.pipeline = joblib.load(self.model_path)
 
-        except Exception as e:
-            raise ModelLoadError(f"Erreur lors du chargement des artefacts ML : {e}") from e
+        except MODEL_LOAD_EXCEPTIONS as e:
+            raise ModelLoadError("Erreur lors du chargement des artefacts ML.") from e
 
     @property
     def est_pret(self) -> bool:
         """Vérifie si la pipeline et les métadonnées sont opérationnelles."""
-        return self.pipeline is not None and len(self.feature_names) == 9
+        return self.pipeline is not None and len(self.feature_names) == EXPECTED_FEATURE_COUNT
 
     def predire_unitaire(self, features_dict: dict[str, float]) -> dict[str, Any]:
         """
@@ -82,38 +102,39 @@ class AttackPredictor:
         if not self.est_pret:
             raise ModelLoadError("Le moteur d'inférence n'est pas initialisé.")
 
-        # Vérification stricte des 9 colonnes
         manquantes = [f for f in self.feature_names if f not in features_dict]
         if manquantes:
             raise FeatureValidationError(
                 f"Features manquantes pour l'inférence : {manquantes}. Attendues : {self.feature_names}"
             )
 
-        # Construction du DataFrame avec ordre strict des 9 features
         df_ligne = pd.DataFrame([{col: features_dict[col] for col in self.feature_names}])
         df_ligne = df_ligne.apply(pd.to_numeric, errors="coerce")
         df_ligne = df_ligne.replace([np.inf, -np.inf], np.nan)
 
-        # Inférence via la pipeline (SimpleImputer + RandomForestClassifier)
         prediction_val = int(self.pipeline.predict(df_ligne)[0])
         probabilites = self.pipeline.predict_proba(df_ligne)[0]
         proba_ddos = float(probabilites[1])
 
         is_ddos = prediction_val == 1
         label = "DDoS" if is_ddos else "Normal"
-        confidence = proba_ddos * 100.0 if is_ddos else (1.0 - proba_ddos) * 100.0
+        confidence = (
+            proba_ddos * PERCENT_MULTIPLIER
+            if is_ddos
+            else (1.0 - proba_ddos) * PERCENT_MULTIPLIER
+        )
 
         return {
             "prediction": label,
             "is_ddos": is_ddos,
-            "probability": round(proba_ddos, 4),
-            "confidence": round(confidence, 2),
+            "probability": round(proba_ddos, METRIC_PRECISION_DIGITS),
+            "confidence": round(confidence, CONFIDENCE_PRECISION_DIGITS),
             "model_name": self.nom_modele,
             "input_features": {k: float(features_dict[k]) for k in self.feature_names},
         }
 
     def predire_csv(
-        self, contenu_bytes: bytes, nom_fichier: str
+        self, contenu_bytes: bytes
     ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], str]:
         """
         Traite un fichier CSV :
@@ -130,16 +151,14 @@ class AttackPredictor:
 
         try:
             df = pd.read_csv(io.BytesIO(contenu_bytes), low_memory=False)
-        except Exception as e:
-            raise FeatureValidationError(f"Impossible de lire le fichier CSV : {e}") from e
+        except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as e:
+            raise FeatureValidationError("Impossible de lire le fichier CSV fourni.") from e
 
         if df.empty:
             raise FeatureValidationError("Le fichier CSV fourni est vide.")
 
-        # 1. Strip des noms de colonnes
         df.columns = df.columns.str.strip()
 
-        # 2. Vérification stricte des 9 features (les colonnes en trop sont ignorées)
         manquantes = [col for col in self.feature_names if col not in df.columns]
         if manquantes:
             raise FeatureValidationError(
@@ -151,7 +170,6 @@ class AttackPredictor:
         total_cells = total_rows * len(self.feature_names)
         X = df[self.feature_names].copy()
 
-        # 3. Conversion numérique, détection nan/inf et calcul de nan_inf_rate avant imputation
         nan_or_inf_count = 0
         row_has_bad = pd.Series(False, index=X.index)
 
@@ -164,13 +182,13 @@ class AttackPredictor:
 
         lignes_en_erreur = int(row_has_bad.sum())
         nan_inf_rate = (
-            round(float(nan_or_inf_count / total_cells), 4) if total_cells > 0 else 0.0
+            round(float(nan_or_inf_count / total_cells), METRIC_PRECISION_DIGITS)
+            if total_cells > 0
+            else 0.0
         )
 
-        # 4. Remplacement de +inf et -inf par NaN (l'imputation médiane est assurée par la pipeline)
         X = X.replace([np.inf, -np.inf], np.nan)
 
-        # 5. Inférence et probabilités vectorisées
         predictions = self.pipeline.predict(X)
         probabilites = self.pipeline.predict_proba(X)
         probas_ddos = probabilites[:, 1]
@@ -178,7 +196,9 @@ class AttackPredictor:
         ddos_count = int(np.sum(predictions == 1))
         normal_count = total_rows - ddos_count
         attack_percentage = (
-            round((ddos_count / total_rows) * 100.0, 2) if total_rows > 0 else 0.0
+            round((ddos_count / total_rows) * PERCENT_MULTIPLIER, CONFIDENCE_PRECISION_DIGITS)
+            if total_rows > 0
+            else 0.0
         )
 
         summary = {
@@ -188,13 +208,11 @@ class AttackPredictor:
             "ddos_count": ddos_count,
             "attack_percentage": attack_percentage,
             "nan_inf_rate": nan_inf_rate,
-            # Rétrocompatibilité
             "total_analysed": total_rows,
             "total_attacks": ddos_count,
             "total_normal": normal_count,
         }
 
-        # 6. Construction des lignes de résultats
         rows_result: list[dict[str, Any]] = []
         for idx in range(total_rows):
             is_ddos = bool(predictions[idx] == 1)
@@ -203,7 +221,7 @@ class AttackPredictor:
                 "row_index": idx + 1,
                 "prediction": "DDoS" if is_ddos else "Normal",
                 "is_ddos": is_ddos,
-                "probability": round(proba, 4),
+                "probability": round(proba, METRIC_PRECISION_DIGITS),
                 "features": {
                     col: (
                         float(df.iloc[idx][col])
@@ -214,12 +232,10 @@ class AttackPredictor:
                 },
             })
 
-        # 7. Top 20 flux à plus fort score (triés par probabilité décroissante)
         top_suspicious = sorted(
             rows_result, key=lambda r: r["probability"], reverse=True
-        )[:20]
+        )[:TOP_SUSPICIOUS_LIMIT]
 
-        # 8. Histogramme des scores (10 tranches de 10%)
         histogram_bins = [
             {"bin": "0-10%", "min_score": 0.0, "max_score": 0.1, "count": 0},
             {"bin": "10-20%", "min_score": 0.1, "max_score": 0.2, "count": 0},
@@ -232,14 +248,14 @@ class AttackPredictor:
             {"bin": "80-90%", "min_score": 0.8, "max_score": 0.9, "count": 0},
             {"bin": "90-100%", "min_score": 0.9, "max_score": 1.0, "count": 0},
         ]
+        max_bin_idx = HISTOGRAM_BIN_COUNT - 1
         for proba_val in probas_ddos:
-            bin_idx = max(min(int(proba_val * 10), 9), 0)
+            bin_idx = max(min(int(proba_val * HISTOGRAM_BIN_COUNT), max_bin_idx), 0)
             histogram_bins[bin_idx]["count"] += 1
 
-        # 9. Export CSV enrichi avec Attack_Watcher_Prediction et DDoS_Probability
         df_export = df.copy()
         df_export["Attack_Watcher_Prediction"] = np.where(predictions == 1, "DDoS", "Normal")
-        df_export["DDoS_Probability"] = np.round(probas_ddos, 4)
+        df_export["DDoS_Probability"] = np.round(probas_ddos, METRIC_PRECISION_DIGITS)
 
         csv_buffer = io.StringIO()
         df_export.to_csv(csv_buffer, index=False)
@@ -261,14 +277,28 @@ class AttackPredictor:
 
         importances = clf.feature_importances_
         items = [
-            {"feature": f, "importance": round(float(imp), 6)}
+            {"feature": f, "importance": round(float(imp), IMPORTANCE_PRECISION_DIGITS)}
             for f, imp in zip(self.feature_names, importances)
         ]
         items.sort(key=lambda x: x["importance"], reverse=True)
         return items
 
 
-try:
-    predictor = AttackPredictor()
-except (ModelLoadError, FileNotFoundError, OSError):
-    predictor = None
+_lazy_predictor: AttackPredictor | None = None
+
+
+def get_default_predictor() -> AttackPredictor | None:
+    """Retourne l'instance partagée d'AttackPredictor initialisée paresseusement au premier accès."""
+    global _lazy_predictor
+    if _lazy_predictor is None:
+        try:
+            _lazy_predictor = AttackPredictor()
+        except (ModelLoadError, FileNotFoundError, OSError):
+            _lazy_predictor = None
+    return _lazy_predictor
+
+
+def __getattr__(name: str) -> Any:
+    if name == "predictor":
+        return get_default_predictor()
+    raise AttributeError(f"Le module {__name__!r} n'a pas d'attribut {name!r}.")

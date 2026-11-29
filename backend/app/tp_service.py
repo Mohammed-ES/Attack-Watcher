@@ -1,11 +1,13 @@
 """
 Service de chargement du jeu de test sans étiquettes (/api/tp/test-features)
 et d'évaluation des prédictions étudiantes (/api/tp/submit).
-Les étiquettes sont lues uniquement depuis TP_LABELS_PATH et jamais journalisées.
+Sélectionne un sous-échantillon déterministe dérivé de l'empreinte interne de l'étudiant.
+Les étiquettes sont lues uniquement depuis la configuration serveur et jamais journalisées.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
 from pathlib import Path
 from typing import Any
@@ -13,23 +15,26 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from backend.app.config import settings
+from backend.app.config import (
+    DEFAULT_STUDENT_SAMPLE_SIZE,
+    HEX_BASE,
+    METRIC_PRECISION_DIGITS,
+    SEED_HEX_PREFIX_LENGTH,
+    settings,
+)
 from backend.app.predictor import FeatureValidationError
 
 FORBIDDEN_FEATURE_KEYS = {"Label", "Target", "Destination Port", "label", "target"}
+STUDENT_SAMPLE_SIZE: int = DEFAULT_STUDENT_SAMPLE_SIZE
 
 
 def _resolve_labels_path() -> Path:
     raw = settings.TP_LABELS_PATH.strip()
     if not raw:
-        raise FileNotFoundError(
-            "La variable d'environnement TP_LABELS_PATH n'est pas configurée."
-        )
+        raise FileNotFoundError("Le jeu de test TP n'est pas configuré.")
     path = Path(raw)
     if not path.exists() or not path.is_file():
-        raise FileNotFoundError(
-            "Le fichier d'étiquettes configuré via TP_LABELS_PATH est introuvable."
-        )
+        raise FileNotFoundError("Le fichier du jeu de test TP est introuvable.")
     return path
 
 
@@ -49,26 +54,54 @@ def _read_labels_dataframe() -> pd.DataFrame:
     df.columns = df.columns.str.strip()
     if df.empty:
         raise FeatureValidationError("Le fichier de jeu de test TP est vide.")
+
+    df = df.copy()
+    if "id" not in df.columns:
+        df.insert(0, "id", list(range(1, len(df) + 1)))
+    else:
+        df["id"] = pd.to_numeric(df["id"], errors="raise").astype(int)
     return df
 
 
-def load_test_features(feature_names: list[str], limit: int = 500) -> list[dict[str, Any]]:
-    """
-    Charge jusqu'à `limit` lignes depuis TP_LABELS_JSON ou TP_LABELS_PATH et retourne uniquement
-    `id` et les 9 features requises. Aucune étiquette ni Destination Port.
-    """
-    df = _read_labels_dataframe().head(limit).copy()
+def _derive_fingerprint_seed(fingerprint: str) -> int:
+    """Dérive une graine 32 bits déterministe à partir de l'empreinte SHA-256."""
+    digest = hashlib.sha256(fingerprint.strip().encode("utf-8")).hexdigest()
+    return int(digest[:SEED_HEX_PREFIX_LENGTH], HEX_BASE)
 
-    missing = [f for f in feature_names if f not in df.columns]
+
+def _select_student_subset(
+    df: pd.DataFrame,
+    fingerprint: str,
+    sample_size: int = STUDENT_SAMPLE_SIZE,
+) -> pd.DataFrame:
+    """
+    Sélectionne un sous-échantillon déterministe pour l'empreinte fournie.
+    Les lignes sont triées par id croissant après tirage sans remise.
+    """
+    n_rows = min(sample_size, len(df))
+    seed = _derive_fingerprint_seed(fingerprint)
+    sampled = df.sample(n=n_rows, random_state=seed)
+    return sampled.sort_values("id").reset_index(drop=True)
+
+
+def load_test_features(
+    feature_names: list[str],
+    fingerprint: str,
+    limit: int = STUDENT_SAMPLE_SIZE,
+) -> list[dict[str, Any]]:
+    """
+    Charge le sous-échantillon déterministe associé à `fingerprint` (jusqu'à `limit` lignes)
+    et retourne uniquement `id` et les 9 features requises. Aucune étiquette ni Destination Port.
+    """
+    df_all = _read_labels_dataframe()
+    missing = [f for f in feature_names if f not in df_all.columns]
     if missing:
         raise FeatureValidationError(
             f"Colonnes manquantes dans le fichier de test : {missing}"
         )
 
-    if "id" in df.columns:
-        ids = pd.to_numeric(df["id"], errors="raise").astype(int).tolist()
-    else:
-        ids = list(range(1, len(df) + 1))
+    df = _select_student_subset(df_all, fingerprint=fingerprint, sample_size=limit)
+    ids = df["id"].astype(int).tolist()
 
     X = df[feature_names].copy()
     for col in feature_names:
@@ -93,15 +126,9 @@ def _extract_ground_truth(df: pd.DataFrame) -> dict[int, int]:
             label_col = candidate
             break
     if label_col is None:
-        raise FeatureValidationError(
-            "Colonne d'étiquette introuvable dans le fichier configuré par TP_LABELS_PATH."
-        )
+        raise FeatureValidationError("Colonne d'étiquette introuvable dans le jeu de test.")
 
-    if "id" in df.columns:
-        ids = pd.to_numeric(df["id"], errors="raise").astype(int).tolist()
-    else:
-        ids = list(range(1, len(df) + 1))
-
+    ids = df["id"].astype(int).tolist()
     truth: dict[int, int] = {}
     for idx, row_id in enumerate(ids):
         raw = df.iloc[idx][label_col]
@@ -113,13 +140,21 @@ def _extract_ground_truth(df: pd.DataFrame) -> dict[int, int]:
     return truth
 
 
-def evaluate_student_submit(predictions: list[dict[str, int]]) -> dict[str, Any]:
+def evaluate_student_submit(
+    predictions: list[dict[str, int]],
+    fingerprint: str,
+    sample_size: int = STUDENT_SAMPLE_SIZE,
+) -> dict[str, Any]:
     """
-    Calcule uniquement recall, précision, F1 et taux de faux positifs.
+    Calcule uniquement recall, précision, F1 et taux de faux positifs
+    sur le sous-échantillon déterministe propre à `fingerprint`.
     Ne renvoie jamais de matrice de confusion ni d'étiquette.
     """
-    df = _read_labels_dataframe()
-    truth_map = _extract_ground_truth(df)
+    df_all = _read_labels_dataframe()
+    df_student = _select_student_subset(
+        df_all, fingerprint=fingerprint, sample_size=sample_size
+    )
+    truth_map = _extract_ground_truth(df_student)
 
     seen_ids: set[int] = set()
     vp = fp = vn = fn = 0
@@ -130,7 +165,9 @@ def evaluate_student_submit(predictions: list[dict[str, int]]) -> dict[str, Any]
         if row_id in seen_ids:
             raise FeatureValidationError(f"Identifiant dupliqué dans predictions : {row_id}")
         if row_id not in truth_map:
-            raise FeatureValidationError(f"Identifiant inconnu dans predictions : {row_id}")
+            raise FeatureValidationError(
+                f"Identifiant inconnu ou hors de votre sous-échantillon : {row_id}"
+            )
         seen_ids.add(row_id)
 
         y_true = truth_map[row_id]
@@ -149,9 +186,9 @@ def evaluate_student_submit(predictions: list[dict[str, int]]) -> dict[str, Any]
     taux_fp = fp / (fp + vn) if (fp + vn) > 0 else 0.0
 
     return {
-        "recall": round(recall, 4),
-        "precision": round(precision, 4),
-        "f1": round(f1, 4),
-        "taux_fp": round(taux_fp, 4),
+        "recall": round(recall, METRIC_PRECISION_DIGITS),
+        "precision": round(precision, METRIC_PRECISION_DIGITS),
+        "f1": round(f1, METRIC_PRECISION_DIGITS),
+        "taux_fp": round(taux_fp, METRIC_PRECISION_DIGITS),
         "total_predictions": len(predictions),
     }

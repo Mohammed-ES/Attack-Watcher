@@ -72,7 +72,6 @@ class CsvSummary(BaseModel):
     attack_percentage: float
     nan_inf_rate: float = 0.0
 
-    # Alias pour compatibilité ascendante avec les composants React
     total_analysed: int
     total_attacks: int
     total_normal: int
