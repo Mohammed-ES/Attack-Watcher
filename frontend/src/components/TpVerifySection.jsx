@@ -9,9 +9,9 @@ import {
   ClipboardCheck,
   ShieldAlert,
   BarChart3,
-  Grid,
   GitCompare,
   Table as TableIcon,
+  Info,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -24,6 +24,8 @@ import {
 } from 'recharts';
 import { ScrollReveal } from '../animations';
 import { verifyTp } from '../services/api';
+
+const TP_MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 export default function TpVerifySection() {
   const [jsonFile, setJsonFile] = useState(null);
@@ -42,7 +44,7 @@ export default function TpVerifySection() {
       setError('Le fichier de prédictions doit être au format .csv (ex: predictions_TP_NOM.csv).');
       return;
     }
-    if (selected.size > 5 * 1024 * 1024) {
+    if (selected.size > TP_MAX_FILE_BYTES) {
       setError(`Erreur 413 : Le fichier "${selected.name}" dépasse la limite de 5 Mo.`);
       return;
     }
@@ -70,22 +72,17 @@ export default function TpVerifySection() {
   };
 
   const metricsByPart = report?.metrics_by_part || [];
-  const studentPart = metricsByPart.find((m) => m.key === 'partie3_modele_etudiant');
-  const referencePart = metricsByPart.find((m) => m.key === 'partie4_modele_projet');
+  const partie3Part = metricsByPart.find((m) => m.key === 'partie3_validation_interne');
+  const partie4Part = metricsByPart.find((m) => m.key === 'partie4_serveur');
+  const partie7Part = metricsByPart.find((m) => m.key === 'partie7_site');
 
-  const chartData = metricsByPart.map((m) => ({
-    name: m.key.replace('partie', 'P').replace('_', ' '),
-    recallPct: m.recall != null ? Number((m.recall * 100).toFixed(2)) : 0,
-    tauxFpPct: m.taux_fp != null ? Number((m.taux_fp * 100).toFixed(2)) : 0,
-  }));
-
-  const cm = report?.recomputed_confusion_matrix || { vp: 0, fp: 0, vn: 0, fn: 0 };
-  const totalNormalCm = (cm.vn ?? 0) + (cm.fp ?? 0);
-  const totalDdosCm = (cm.fn ?? 0) + (cm.vp ?? 0);
-  const vnPct = totalNormalCm > 0 ? (((cm.vn ?? 0) / totalNormalCm) * 100).toFixed(2) : '0.00';
-  const fpPct = totalNormalCm > 0 ? (((cm.fp ?? 0) / totalNormalCm) * 100).toFixed(2) : '0.00';
-  const fnPct = totalDdosCm > 0 ? (((cm.fn ?? 0) / totalDdosCm) * 100).toFixed(2) : '0.00';
-  const vpPct = totalDdosCm > 0 ? (((cm.vp ?? 0) / totalDdosCm) * 100).toFixed(2) : '0.00';
+  const chartData = metricsByPart
+    .filter((m) => m.recall != null || m.taux_fp != null)
+    .map((m) => ({
+      name: m.label,
+      recallPct: m.recall != null ? Number((m.recall * 100).toFixed(2)) : 0,
+      tauxFpPct: m.taux_fp != null ? Number((m.taux_fp * 100).toFixed(2)) : 0,
+    }));
 
   return (
     <section id="verify-tp" className="py-24 sm:py-32 bg-black border-t border-[#1a1a1e] relative">
@@ -101,14 +98,13 @@ export default function TpVerifySection() {
               Vérifier mon TP
             </h2>
             <p className="text-neutral-400 text-sm sm:text-base font-normal">
-              Déposez vos deux fichiers exportés depuis le notebook pour contrôler le schéma, la cohérence interne et la reproductibilité avec le modèle.
+              Déposez vos deux fichiers exportés depuis le notebook pour contrôler le schéma, la cohérence des matrices et la concordance avec vos prédictions CSV.
             </p>
           </div>
         </ScrollReveal>
 
         <ScrollReveal direction="up" delay={0.1}>
           <div className="rounded-3xl bg-[#0c0c0e] border border-[#1a1a1e] p-6 sm:p-8 backdrop-blur-xl shadow-2xl space-y-6">
-            {/* Trois étapes numérotées */}
             <ol className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
               <li className="p-4 rounded-2xl bg-black/70 border border-zinc-800">
                 <span className="font-mono font-bold text-blue-400 block mb-1">
@@ -123,7 +119,7 @@ export default function TpVerifySection() {
                   2. Lancer la vérification
                 </span>
                 <span className="text-zinc-400">
-                  Contrôle du schéma, de la cohérence interne et du modèle.
+                  Contrôle du format tp-ai-cyber-3.0, des matrices et du fichier CSV (id, pred).
                 </span>
               </li>
               <li className="p-4 rounded-2xl bg-black/70 border border-zinc-800">
@@ -131,12 +127,11 @@ export default function TpVerifySection() {
                   3. Lire le rapport
                 </span>
                 <span className="text-zinc-400">
-                  Consultez les contrôles, la matrice recalculée et les graphiques.
+                  Consultez les contrôles des Parties 3, 4, 5, 6 et 7 ainsi que les graphiques.
                 </span>
               </li>
             </ol>
 
-            {/* Deux zones de dépôt */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div
                 onDragOver={(e) => e.preventDefault()}
@@ -161,7 +156,7 @@ export default function TpVerifySection() {
                 <p className="text-xs text-zinc-500 mt-1">
                   {jsonFile
                     ? `${(jsonFile.size / 1024).toFixed(1)} Ko — Prêt`
-                    : 'Glissez-déposez le fichier JSON ou cliquez pour parcourir'}
+                    : 'Format tp-ai-cyber-3.0 (5 Mo max)'}
                 </p>
               </div>
 
@@ -188,7 +183,7 @@ export default function TpVerifySection() {
                 <p className="text-xs text-zinc-500 mt-1">
                   {csvFile
                     ? `${(csvFile.size / 1024).toFixed(1)} Ko — Prêt`
-                    : '9 features + Label + pred_projet (50 Mo max)'}
+                    : 'Colonnes id et pred uniquement (5 Mo max)'}
                 </p>
               </div>
             </div>
@@ -221,14 +216,12 @@ export default function TpVerifySection() {
               </button>
             </div>
 
-            {/* Rapport de vérification calculé depuis les fichiers envoyés */}
             {report && (
               <div className="space-y-6 pt-4 border-t border-zinc-800">
-                {/* Score automatique (critères numériques uniquement) */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                   <div className="p-5 rounded-2xl bg-black border border-zinc-800 flex flex-col justify-between">
                     <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
-                      Score automatique (critères numériques)
+                      Score automatique
                     </span>
                     <div className="mt-2 flex items-baseline space-x-2">
                       <span
@@ -246,7 +239,38 @@ export default function TpVerifySection() {
 
                   <div className="p-5 rounded-2xl bg-black border border-zinc-800 flex flex-col justify-between">
                     <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
-                      Lignes CSV vérifiées
+                      Niveau de vérification
+                    </span>
+                    <div className="mt-2">
+                      <span
+                        className={`inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-mono font-semibold border ${
+                          report.niveau_verification === 'concordance_serveur'
+                            ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/60'
+                            : 'bg-amber-950/60 text-amber-300 border-amber-700/60'
+                        }`}
+                      >
+                        {report.niveau_verification === 'concordance_serveur' ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                        )}
+                        <span>{report.niveau_verification_label || report.niveau_verification}</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-5 rounded-2xl bg-black border border-zinc-800 flex flex-col justify-between">
+                    <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+                      Format vérifié
+                    </span>
+                    <div className="mt-2 text-lg font-bold font-mono text-white">
+                      {report.format || '—'}
+                    </div>
+                  </div>
+
+                  <div className="p-5 rounded-2xl bg-black border border-zinc-800 flex flex-col justify-between">
+                    <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+                      Lignes CSV (predictions_TP_NOM.csv)
                     </span>
                     <div className="mt-2 text-2xl font-bold font-mono text-white">
                       {report.total_csv_rows?.toLocaleString()}
@@ -255,7 +279,7 @@ export default function TpVerifySection() {
 
                   <div className="p-5 rounded-2xl bg-black border border-zinc-800 flex flex-col justify-between">
                     <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
-                      Version scikit-learn déclarée
+                      Version scikit-learn
                     </span>
                     <div className="mt-2 text-2xl font-bold font-mono text-blue-400">
                       {report.sklearn_version || '—'}
@@ -263,7 +287,13 @@ export default function TpVerifySection() {
                   </div>
                 </div>
 
-                {/* Tableau des contrôles */}
+                {report.partie4_note && (
+                  <div className="p-4 rounded-2xl bg-blue-950/30 border border-blue-800/60 text-blue-200 text-xs flex items-start space-x-3">
+                    <Info className="w-4 h-4 flex-shrink-0 text-blue-400 mt-0.5" />
+                    <span>{report.partie4_note}</span>
+                  </div>
+                )}
+
                 <div className="bg-black/80 border border-zinc-800 rounded-2xl overflow-hidden">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
@@ -312,26 +342,28 @@ export default function TpVerifySection() {
                   </div>
                 </div>
 
-                {/* Tableau des métriques par partie */}
                 {metricsByPart.length > 0 && (
                   <div className="bg-black/80 border border-zinc-800 rounded-2xl p-5 space-y-4">
                     <div className="flex items-center space-x-2 pb-3 border-b border-zinc-800">
                       <TableIcon className="w-4 h-4 text-blue-400" />
                       <h4 className="text-sm font-semibold text-white">
-                        Métriques importées par partie
+                        Sections du rapport ({report.format || 'tp-ai-cyber-3.0'})
                       </h4>
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-xs font-mono">
                         <thead>
                           <tr className="text-zinc-500 border-b border-zinc-800">
-                            <th className="py-2 px-3 font-sans">Partie</th>
+                            <th className="py-2 px-3 font-sans">Section</th>
                             <th className="py-2 px-3">VP</th>
                             <th className="py-2 px-3">FP</th>
                             <th className="py-2 px-3">VN</th>
                             <th className="py-2 px-3">FN</th>
                             <th className="py-2 px-3">Recall</th>
+                            <th className="py-2 px-3">Précision</th>
+                            <th className="py-2 px-3">F1</th>
                             <th className="py-2 px-3">Taux FP</th>
+                            <th className="py-2 px-3">Lignes / Classées DDoS</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-zinc-800/60">
@@ -345,8 +377,21 @@ export default function TpVerifySection() {
                               <td className="py-2.5 px-3 font-semibold text-white">
                                 {m.recall != null ? `${(m.recall * 100).toFixed(2)}%` : '—'}
                               </td>
+                              <td className="py-2.5 px-3 text-zinc-300">
+                                {m.precision != null ? `${(m.precision * 100).toFixed(2)}%` : '—'}
+                              </td>
+                              <td className="py-2.5 px-3 text-zinc-300">
+                                {m.f1 != null ? `${(m.f1 * 100).toFixed(2)}%` : '—'}
+                              </td>
                               <td className="py-2.5 px-3 font-semibold text-zinc-300">
                                 {m.taux_fp != null ? `${(m.taux_fp * 100).toFixed(2)}%` : '—'}
+                              </td>
+                              <td className="py-2.5 px-3 text-cyan-400">
+                                {m.lignes != null || m.classees_ddos != null
+                                  ? `${m.lignes ?? '—'} lignes / ${m.classees_ddos ?? '—'} DDoS`
+                                  : m.total_predictions != null
+                                    ? `${m.total_predictions} prédictions`
+                                    : '—'}
                               </td>
                             </tr>
                           ))}
@@ -356,117 +401,110 @@ export default function TpVerifySection() {
                   </div>
                 )}
 
-                {/* Carte de chaleur (Matrice recalculée) + Comparaison Modèle Étudiant vs Référence */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  {/* Matrice de confusion en carte de chaleur */}
-                  <div className="bg-black/80 border border-zinc-800 rounded-2xl p-5 space-y-4">
-                    <div className="flex items-center justify-between pb-3 border-b border-zinc-800">
-                      <span className="text-sm font-semibold text-white flex items-center gap-2">
-                        <Grid className="w-4 h-4 text-blue-400" />
-                        <span>Matrice de Confusion (CSV recalculée)</span>
-                      </span>
-                      <span className="text-[11px] font-mono text-zinc-500">Carte de chaleur</span>
-                    </div>
-
-                    <table className="w-full text-center text-xs font-mono border-collapse">
-                      <thead>
-                        <tr>
-                          <th className="p-2 text-zinc-500 font-normal text-[11px] text-left">Réel \ Prédit</th>
-                          <th className="p-2 text-zinc-300 font-semibold bg-zinc-900/60">Prédit : Normal</th>
-                          <th className="p-2 text-zinc-300 font-semibold bg-zinc-900/60">Prédit : DDoS</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <td className="p-2.5 text-left font-semibold text-zinc-300 bg-zinc-900/40">
-                            Normal ({totalNormalCm.toLocaleString()})
-                          </td>
-                          <td className="p-3 bg-emerald-950/70 border border-emerald-500/50 text-emerald-300">
-                            <div className="text-base font-bold">{(cm.vn ?? 0).toLocaleString()}</div>
-                            <div className="text-[10px] text-emerald-400/90 mt-0.5">{vnPct}% (VN)</div>
-                          </td>
-                          <td className="p-3 bg-amber-950/30 border border-amber-500/30 text-amber-300">
-                            <div className="text-base font-bold">{(cm.fp ?? 0).toLocaleString()}</div>
-                            <div className="text-[10px] text-amber-400/90 mt-0.5">{fpPct}% (FP)</div>
-                          </td>
-                        </tr>
-                        <tr>
-                          <td className="p-2.5 text-left font-semibold text-zinc-300 bg-zinc-900/40">
-                            DDoS ({totalDdosCm.toLocaleString()})
-                          </td>
-                          <td className="p-3 bg-rose-950/30 border border-rose-500/30 text-rose-300">
-                            <div className="text-base font-bold">{(cm.fn ?? 0).toLocaleString()}</div>
-                            <div className="text-[10px] text-rose-400/90 mt-0.5">{fnPct}% (FN)</div>
-                          </td>
-                          <td className="p-3 bg-blue-950/70 border border-blue-500/50 text-blue-300">
-                            <div className="text-base font-bold">{(cm.vp ?? 0).toLocaleString()}</div>
-                            <div className="text-[10px] text-blue-400/90 mt-0.5">{vpPct}% (VP)</div>
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {/* Comparaison Modèle Étudiant (Partie 3) vs Modèle de Référence (Partie 4) */}
-                  {studentPart && referencePart && (
-                    <div className="bg-black/80 border border-zinc-800 rounded-2xl p-5 space-y-4">
-                      <div className="flex items-center space-x-2 pb-3 border-b border-zinc-800">
-                        <GitCompare className="w-4 h-4 text-cyan-400" />
-                        <h4 className="text-sm font-semibold text-white">
-                          Modèle Étudiant vs Modèle de Référence
-                        </h4>
+                {(partie3Part && partie4Part) || partie7Part ? (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    {partie3Part && partie4Part && (
+                      <div className="bg-black/80 border border-zinc-800 rounded-2xl p-5 space-y-4">
+                        <div className="flex items-center space-x-2 pb-3 border-b border-zinc-800">
+                          <GitCompare className="w-4 h-4 text-cyan-400" />
+                          <h4 className="text-sm font-semibold text-white">
+                            {partie3Part.label} vs {partie4Part.label}
+                          </h4>
+                        </div>
+                        <table className="w-full text-left text-xs font-mono">
+                          <thead>
+                            <tr className="text-zinc-500 border-b border-zinc-800">
+                              <th className="py-2 px-2 font-sans">Indicateur</th>
+                              <th className="py-2 px-2">{partie3Part.label}</th>
+                              <th className="py-2 px-2">{partie4Part.label}</th>
+                              <th className="py-2 px-2">Écart</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-zinc-800/60">
+                            <tr>
+                              <td className="py-2.5 px-2 font-sans text-zinc-300">Recall</td>
+                              <td className="py-2.5 px-2 text-blue-400">
+                                {partie3Part.recall != null ? `${(partie3Part.recall * 100).toFixed(2)}%` : '—'}
+                              </td>
+                              <td className="py-2.5 px-2 text-emerald-400">
+                                {partie4Part.recall != null ? `${(partie4Part.recall * 100).toFixed(2)}%` : '—'}
+                              </td>
+                              <td className="py-2.5 px-2 text-zinc-200">
+                                {partie3Part.recall != null && partie4Part.recall != null
+                                  ? `${((partie3Part.recall - partie4Part.recall) * 100).toFixed(2)} pts`
+                                  : '—'}
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="py-2.5 px-2 font-sans text-zinc-300">Précision</td>
+                              <td className="py-2.5 px-2 text-blue-400">
+                                {partie3Part.precision != null ? `${(partie3Part.precision * 100).toFixed(2)}%` : '—'}
+                              </td>
+                              <td className="py-2.5 px-2 text-emerald-400">
+                                {partie4Part.precision != null ? `${(partie4Part.precision * 100).toFixed(2)}%` : '—'}
+                              </td>
+                              <td className="py-2.5 px-2 text-zinc-200">
+                                {partie3Part.precision != null && partie4Part.precision != null
+                                  ? `${((partie3Part.precision - partie4Part.precision) * 100).toFixed(2)} pts`
+                                  : '—'}
+                              </td>
+                            </tr>
+                            <tr>
+                              <td className="py-2.5 px-2 font-sans text-zinc-300">Taux FP</td>
+                              <td className="py-2.5 px-2 text-amber-400">
+                                {partie3Part.taux_fp != null ? `${(partie3Part.taux_fp * 100).toFixed(2)}%` : '—'}
+                              </td>
+                              <td className="py-2.5 px-2 text-emerald-400">
+                                {partie4Part.taux_fp != null ? `${(partie4Part.taux_fp * 100).toFixed(2)}%` : '—'}
+                              </td>
+                              <td className="py-2.5 px-2 text-zinc-200">
+                                {partie3Part.taux_fp != null && partie4Part.taux_fp != null
+                                  ? `${((partie3Part.taux_fp - partie4Part.taux_fp) * 100).toFixed(2)} pts`
+                                  : '—'}
+                              </td>
+                            </tr>
+                          </tbody>
+                        </table>
                       </div>
-                      <table className="w-full text-left text-xs font-mono">
-                        <thead>
-                          <tr className="text-zinc-500 border-b border-zinc-800">
-                            <th className="py-2 px-2 font-sans">Indicateur</th>
-                            <th className="py-2 px-2">Étudiant (P3)</th>
-                            <th className="py-2 px-2">Référence (P4)</th>
-                            <th className="py-2 px-2">Écart</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-zinc-800/60">
-                          <tr>
-                            <td className="py-2.5 px-2 font-sans text-zinc-300">Recall</td>
-                            <td className="py-2.5 px-2 text-blue-400">
-                              {studentPart.recall != null ? `${(studentPart.recall * 100).toFixed(2)}%` : '—'}
-                            </td>
-                            <td className="py-2.5 px-2 text-emerald-400">
-                              {referencePart.recall != null ? `${(referencePart.recall * 100).toFixed(2)}%` : '—'}
-                            </td>
-                            <td className="py-2.5 px-2 text-zinc-200">
-                              {studentPart.recall != null && referencePart.recall != null
-                                ? `${((studentPart.recall - referencePart.recall) * 100).toFixed(2)} pts`
-                                : '—'}
-                            </td>
-                          </tr>
-                          <tr>
-                            <td className="py-2.5 px-2 font-sans text-zinc-300">Taux FP</td>
-                            <td className="py-2.5 px-2 text-amber-400">
-                              {studentPart.taux_fp != null ? `${(studentPart.taux_fp * 100).toFixed(2)}%` : '—'}
-                            </td>
-                            <td className="py-2.5 px-2 text-emerald-400">
-                              {referencePart.taux_fp != null ? `${(referencePart.taux_fp * 100).toFixed(2)}%` : '—'}
-                            </td>
-                            <td className="py-2.5 px-2 text-zinc-200">
-                              {studentPart.taux_fp != null && referencePart.taux_fp != null
-                                ? `${((studentPart.taux_fp - referencePart.taux_fp) * 100).toFixed(2)} pts`
-                                : '—'}
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
+                    )}
 
-                {/* Graphique Recharts des scores par partie */}
+                    {partie7Part && (
+                      <div className="bg-black/80 border border-zinc-800 rounded-2xl p-5 space-y-4">
+                        <div className="flex items-center space-x-2 pb-3 border-b border-zinc-800">
+                          <ClipboardCheck className="w-4 h-4 text-blue-400" />
+                          <h4 className="text-sm font-semibold text-white">
+                            {partie7Part.label}
+                          </h4>
+                        </div>
+                        <div className="grid grid-cols-2 gap-4 pt-1">
+                          <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800">
+                            <span className="text-[11px] font-mono uppercase text-zinc-500 block">
+                              Lignes déclarées
+                            </span>
+                            <span className="text-2xl font-bold font-mono text-white mt-1 block">
+                              {partie7Part.lignes ?? '—'}
+                            </span>
+                          </div>
+                          <div className="p-4 rounded-xl bg-zinc-950 border border-zinc-800">
+                            <span className="text-[11px] font-mono uppercase text-zinc-500 block">
+                              Classées DDoS (pred = 1)
+                            </span>
+                            <span className="text-2xl font-bold font-mono text-cyan-400 mt-1 block">
+                              {partie7Part.classees_ddos ?? '—'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
                 {chartData.length > 0 && (
                   <div className="bg-black/80 border border-zinc-800 rounded-2xl p-5 space-y-4">
                     <div className="flex items-center space-x-2 pb-3 border-b border-zinc-800">
                       <BarChart3 className="w-4 h-4 text-blue-400" />
                       <h4 className="text-sm font-semibold text-white">
-                        Graphique des scores par partie (Recharts)
+                        Graphique des scores par partie
                       </h4>
                     </div>
                     <div className="h-72 w-full">
@@ -493,7 +531,6 @@ export default function TpVerifySection() {
                   </div>
                 )}
 
-                {/* Avertissement sur les points non évalués automatiquement */}
                 <div className="p-4 sm:p-5 rounded-2xl bg-amber-950/30 border border-amber-800/60 text-amber-200 text-xs flex items-start space-x-3">
                   <AlertTriangle className="w-5 h-5 flex-shrink-0 text-amber-400 mt-0.5" />
                   <div className="space-y-1">

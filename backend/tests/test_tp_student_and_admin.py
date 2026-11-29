@@ -501,38 +501,34 @@ def test_verify_records_event_in_tp_events(tp_env: dict[str, Any]) -> None:
     - Sans jeton ou avec un jeton non vérifié : stocke ANONYMOUS_ACTOR.
     - Avec un jeton Google vérifié : stocke l'empreinte SHA-256(sub + SEANCE_SALT).
     """
-    csv_content = (
-        "Flow Duration,Total Fwd Packets,Total Backward Packets,"
-        "Total Length of Fwd Packets,Total Length of Bwd Packets,Bwd Packet Length Std,"
-        "Flow Packets/s,Flow IAT Mean,ACK Flag Count,Label,pred_projet\n"
-        "73752313,5,9,11613,62,5.3,0.19,5673254.0,1,BENIGN,0\n"
-        "248058,2,5,20,11601,3022.5,28.2,41343.0,0,DDoS,1\n"
-    )
+    csv_content = "id,pred\n1,0\n2,1\n"
     json_payload = {
+        "format": "tp-ai-cyber-3.0",
         "etudiant": "TEST",
         "sklearn_version": "1.6.1",
-        "partie3_modele_etudiant": {
+        "partie3_validation_interne": {
             "vp": 10,
             "fp": 0,
             "vn": 10,
             "fn": 0,
-            "recall": 1.0,
+            "recall_positif": 1.0,
+            "precision_positif": 1.0,
             "taux_fp": 0.0,
         },
-        "partie4_modele_projet": {
-            "vp": 1,
-            "fp": 0,
-            "vn": 1,
-            "fn": 0,
+        "partie4_serveur": {
             "recall": 1.0,
+            "precision": 1.0,
+            "f1": 1.0,
             "taux_fp": 0.0,
+            "total_predictions": 2,
         },
         "partie5_anomalie": {
             "vp": 5,
             "fp": 0,
             "vn": 5,
             "fn": 0,
-            "recall": 1.0,
+            "recall_positif": 1.0,
+            "precision_positif": 1.0,
             "taux_fp": 0.0,
         },
         "partie6_phishing": {
@@ -540,10 +536,11 @@ def test_verify_records_event_in_tp_events(tp_env: dict[str, Any]) -> None:
             "fp": 0,
             "vn": 5,
             "fn": 0,
-            "recall": 1.0,
+            "recall_positif": 1.0,
+            "precision_positif": 1.0,
             "taux_fp": 0.0,
         },
-        "partie7_application": {"verdict_normal": "Normal"},
+        "partie7_site": {"lignes": 2, "classees_ddos": 1},
     }
 
     def make_files() -> dict[str, tuple[str, io.BytesIO, str]]:

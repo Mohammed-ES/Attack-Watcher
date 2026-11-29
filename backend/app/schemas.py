@@ -146,20 +146,26 @@ class TpMetricPart(BaseModel):
     accuracy: float | None = None
     precision: float | None = None
     f1: float | None = None
+    total_predictions: int | None = None
+    lignes: int | None = None
+    classees_ddos: int | None = None
 
 
 class TpVerifyResponse(BaseModel):
-    """Rapport complet de vérification d'un rendu de TP étudiant."""
+    """Rapport complet de vérification d'un rendu de TP étudiant (tp-ai-cyber-3.0)."""
+    format: str | None = None
     etudiant: str | None = None
     sklearn_version: str | None = None
+    niveau_verification: str
+    niveau_verification_label: str
     score: int
     max_score: int
     percentage: float
     all_numeric_passed: bool
     total_csv_rows: int
+    partie4_note: str
     checks: list[TpCheckItem]
     metrics_by_part: list[TpMetricPart] = []
-    recomputed_confusion_matrix: dict[str, int]
     empty_partie7_fields: list[str]
     limitations: list[str]
 

@@ -14,6 +14,7 @@ import sqlite3
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -57,6 +58,26 @@ def compute_fingerprint(stable_id: str, salt: str | None = None) -> str:
         raise SeanceNotConfiguredError("Configuration de séance incomplète.")
     payload = f"{clean_id}{clean_salt}".encode()
     return hashlib.sha256(payload).hexdigest()
+
+
+def compute_ids_sha256(ids: Iterable[int]) -> str:
+    """
+    Calcule le hachage SHA-256 canonique d'un ensemble d'identifiants triés par ordre croissant.
+    Ne stocke jamais les identifiants en clair.
+    """
+    sorted_ids = sorted(int(row_id) for row_id in ids)
+    canonical = ",".join(str(row_id) for row_id in sorted_ids)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def compute_preds_sha256(pairs: Iterable[tuple[int, int]]) -> str:
+    """
+    Calcule le hachage SHA-256 canonique de la chaîne 'id:pred' jointe par des virgules,
+    sur les paires triées par id croissant. Ne stocke jamais les paires en clair.
+    """
+    sorted_pairs = sorted((int(row_id), int(pred)) for row_id, pred in pairs)
+    canonical = ",".join(f"{row_id}:{pred}" for row_id, pred in sorted_pairs)
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def verify_google_access_token(access_token: str) -> str:
@@ -203,7 +224,105 @@ def init_tp_db(db_path: Path | None = None) -> None:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_tp_events_token_date ON tp_events(token_hash, created_at)"
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tp_submissions (
+                fingerprint TEXT PRIMARY KEY,
+                recall REAL NOT NULL,
+                precision REAL NOT NULL,
+                f1 REAL NOT NULL,
+                taux_fp REAL NOT NULL,
+                total_predictions INTEGER NOT NULL,
+                ids_sha256 TEXT NOT NULL,
+                preds_sha256 TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        submission_cols = {
+            str(col_row["name"])
+            for col_row in conn.execute("PRAGMA table_info(tp_submissions)").fetchall()
+        }
+        if "preds_sha256" not in submission_cols:
+            conn.execute(
+                "ALTER TABLE tp_submissions ADD COLUMN preds_sha256 TEXT NOT NULL DEFAULT ''"
+            )
         conn.commit()
+
+
+def save_tp_submission(
+    fingerprint: str,
+    metrics: dict[str, Any],
+    ids_sha256: str,
+    preds_sha256: str = "",
+    db_path: Path | None = None,
+) -> None:
+    """
+    Enregistre ou met à jour le dernier résultat de /api/tp/submit pour une empreinte.
+    Stocke uniquement l'empreinte, les métriques agrégées et les hash SHA-256 des ids et paires id:pred triés.
+    """
+    init_tp_db(db_path)
+    now = datetime.now(_UTC).isoformat()
+    with _get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO tp_submissions (
+                fingerprint, recall, precision, f1, taux_fp, total_predictions, ids_sha256, preds_sha256, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(fingerprint) DO UPDATE SET
+                recall = excluded.recall,
+                precision = excluded.precision,
+                f1 = excluded.f1,
+                taux_fp = excluded.taux_fp,
+                total_predictions = excluded.total_predictions,
+                ids_sha256 = excluded.ids_sha256,
+                preds_sha256 = excluded.preds_sha256,
+                created_at = excluded.created_at
+            """,
+            (
+                fingerprint,
+                float(metrics["recall"]),
+                float(metrics["precision"]),
+                float(metrics["f1"]),
+                float(metrics["taux_fp"]),
+                int(metrics["total_predictions"]),
+                ids_sha256,
+                preds_sha256,
+                now,
+            ),
+        )
+        conn.commit()
+
+
+def get_last_tp_submission(
+    fingerprint: str,
+    db_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Récupère la dernière soumission enregistrée pour une empreinte, ou None."""
+    init_tp_db(db_path)
+    with _get_connection(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT fingerprint, recall, precision, f1, taux_fp, total_predictions, ids_sha256, preds_sha256, created_at
+            FROM tp_submissions
+            WHERE fingerprint = ?
+            """,
+            (fingerprint,),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "fingerprint": str(row["fingerprint"]),
+        "recall": float(row["recall"]),
+        "precision": float(row["precision"]),
+        "f1": float(row["f1"]),
+        "taux_fp": float(row["taux_fp"]),
+        "total_predictions": int(row["total_predictions"]),
+        "ids_sha256": str(row["ids_sha256"]),
+        "preds_sha256": str(row["preds_sha256"] or ""),
+        "created_at": str(row["created_at"]),
+    }
 
 
 def count_daily_submits(fingerprint: str, db_path: Path | None = None) -> int:

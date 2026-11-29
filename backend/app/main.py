@@ -55,10 +55,14 @@ from backend.app.tp_store import (
     EVENT_VERIFY_OK,
     SeanceNotConfiguredError,
     compute_fingerprint,
+    compute_ids_sha256,
+    compute_preds_sha256,
     count_daily_submits,
+    get_last_tp_submission,
     get_tp_stats,
     init_tp_db,
     record_tp_event,
+    save_tp_submission,
     verify_google_access_token,
     verify_seance_code,
 )
@@ -328,21 +332,31 @@ def require_seance_session(
         ) from None
 
 
-def _resolve_verify_actor(authorization: str | None) -> str:
+def _resolve_verify_session(
+    authorization: str | None,
+    x_code_seance: str | None,
+) -> tuple[str, dict[str, int | float | str] | None]:
     """
-    Résout l'identifiant anonymisé pour /api/tp/verify :
-    retourne l'empreinte SHA-256(sub + SEANCE_SALT) si un jeton OAuth Google valide
-    est fourni et que le sel est configuré, sinon ANONYMOUS_ACTOR.
-    Ne hache ni ne stocke jamais le jeton Bearer brut.
+    Résout l'identifiant anonymisé et la dernière soumission enregistrée pour /api/tp/verify :
+    - Si le jeton OAuth Google est valide et que SEANCE_SALT est configuré, calcule l'empreinte.
+    - Si en plus X-Code-Seance est valide, récupère la dernière soumission de tp_submissions.
+    - Ne hache ni ne stocke jamais le jeton Bearer brut.
     """
     raw_token = _extract_bearer_token(authorization)
     if not raw_token:
-        return ANONYMOUS_ACTOR
+        return ANONYMOUS_ACTOR, None
     try:
         stable_id = verify_google_access_token(raw_token)
-        return compute_fingerprint(stable_id)
+        fingerprint = compute_fingerprint(stable_id)
     except (ValueError, SeanceNotConfiguredError):
-        return ANONYMOUS_ACTOR
+        return ANONYMOUS_ACTOR, None
+
+    try:
+        verify_seance_code(x_code_seance)
+    except PermissionError:
+        return fingerprint, None
+
+    return fingerprint, get_last_tp_submission(fingerprint)
 
 
 def require_admin_token(
@@ -369,9 +383,10 @@ async def verify_tp(
     json_file: Annotated[UploadFile, File(description="Fichier JSON resultats_TP_NOM.json")],
     csv_file: Annotated[UploadFile, File(description="Fichier CSV predictions_TP_NOM.csv")],
     authorization: str | None = Header(default=None),
+    x_code_seance: str | None = Header(default=None, alias="X-Code-Seance"),
 ) -> TpVerifyResponse:
     """Vérifie un rendu de TP étudiant (resultats_TP_NOM.json + predictions_TP_NOM.csv)."""
-    actor_id = _resolve_verify_actor(authorization)
+    actor_id, stored_submission = _resolve_verify_session(authorization, x_code_seance)
 
     if not json_file.filename or not json_file.filename.lower().endswith(".json"):
         record_tp_event(actor_id, EVENT_VERIFY_ERROR)
@@ -404,10 +419,12 @@ async def verify_tp(
             detail=f"Fichier CSV trop volumineux. La taille maximale autorisée pour le TP est de {max_tp_mb} Mo.",
         )
 
-    pred = get_predictor()
-
     try:
-        report = verify_tp_submission(json_bytes, csv_bytes, pred)
+        report = verify_tp_submission(
+            json_bytes,
+            csv_bytes,
+            stored_submission=stored_submission,
+        )
         record_tp_event(actor_id, EVENT_VERIFY_OK)
         return TpVerifyResponse(**report)
     except FeatureValidationError as err:
@@ -511,6 +528,16 @@ async def submit_tp_predictions(
             [{"id": item.id, "pred": item.pred} for item in payload.predictions],
             fingerprint=fingerprint,
             sample_size=settings.TP_STUDENT_SAMPLE_SIZE,
+        )
+        ids_sha256 = compute_ids_sha256(item.id for item in payload.predictions)
+        preds_sha256 = compute_preds_sha256(
+            (item.id, item.pred) for item in payload.predictions
+        )
+        save_tp_submission(
+            fingerprint=fingerprint,
+            metrics=metrics,
+            ids_sha256=ids_sha256,
+            preds_sha256=preds_sha256,
         )
         record_tp_event(fingerprint, EVENT_SUBMIT_OK)
         return TpSubmitResponse(**metrics)

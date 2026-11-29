@@ -201,17 +201,27 @@ export async function downloadAnnotatedCsv(file) {
 }
 
 /**
- * Vérifie un rendu de TP étudiant (resultats_TP_NOM.json + predictions_TP_NOM.csv).
+ * Vérifie un rendu de TP étudiant au format tp-ai-cyber-3.0
+ * (resultats_TP_NOM.json + predictions_TP_NOM.csv, 5 Mo max par fichier).
  */
-export async function verifyTp(jsonFile, csvFile) {
+export async function verifyTp(jsonFile, csvFile, options = {}) {
   const formData = new FormData();
   formData.append('json_file', jsonFile);
   formData.append('csv_file', csvFile);
+
+  const headers = {};
+  if (options?.token && options.token.trim()) {
+    headers.Authorization = `Bearer ${options.token.trim()}`;
+  }
+  if (options?.seanceCode && options.seanceCode.trim()) {
+    headers['X-Code-Seance'] = options.seanceCode.trim();
+  }
 
   const res = await fetchWithTimeout(
     `${API_BASE}/tp/verify`,
     {
       method: 'POST',
+      headers,
       body: formData,
     },
     30000
