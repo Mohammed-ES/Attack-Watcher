@@ -82,7 +82,7 @@ PARTIE4_NOTE = (
 )
 
 TP_LIMITATIONS: list[str] = [
-    PARTIE4_NOTE,
+    "Sans jeton de séance authentifié lors de l'envoi, la vérification du bloc serveur porte sur les bornes des métriques et la correspondance du nombre de lignes avec le CSV.",
     "La reproductibilité avec le modèle (model.joblib) n'est pas contrôlée à cette étape (le CSV contient uniquement id et pred).",
     "Les parties 3 (validation interne), 5 (anomalie) et 6 (phishing) sont vérifiées uniquement sur la cohérence interne de leur matrice de confusion.",
 ]
@@ -438,8 +438,7 @@ def verify_tp_submission(
         p4_status = "warning"
         p4_detail = (
             f"Métriques dans [0, 1] et total_predictions={total_rows} cohérent avec le CSV. "
-            f"Avertissement : aucune soumission serveur enregistrée pour vérification directe. "
-            f"{PARTIE4_NOTE}"
+            f"Avertissement : aucune soumission serveur enregistrée pour vérification directe."
         )
 
     checks.append({

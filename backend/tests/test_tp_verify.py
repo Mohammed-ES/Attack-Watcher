@@ -149,10 +149,10 @@ def test_tp_verify_reference_valid_files_accepted() -> None:
     checks_by_id = {c["id"]: c for c in data["checks"]}
     assert checks_by_id["coherence_partie4_serveur"]["status"] == "warning"
     assert "partie4_serveur" in data["partie4_note"]
-    assert any(
-        "partie4_serveur" in lim and "étiquettes du serveur" in lim
-        for lim in data["limitations"]
-    )
+    assert "étiquettes du serveur" in data["partie4_note"]
+    assert data["partie4_note"] not in checks_by_id["coherence_partie4_serveur"]["detail"]
+    assert len(data["limitations"]) == 3
+    assert data["partie4_note"] not in data["limitations"]
 
 
 def test_tp_verify_old_format_rejected_with_clear_message() -> None:

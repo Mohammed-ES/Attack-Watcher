@@ -12,6 +12,7 @@ import {
   GitCompare,
   Table as TableIcon,
   Info,
+  HelpCircle,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -26,6 +27,28 @@ import { ScrollReveal } from '../animations';
 import { verifyTp } from '../services/api';
 
 const TP_MAX_FILE_BYTES = 5 * 1024 * 1024;
+export const ECART_RECALL_ALERTE = 0.20;
+
+const F1_NULL_TOOLTIP = "Le notebook n'a pas transmis le F1 pour cette partie.";
+const COHERENCE_LEVEL_NOTE =
+  'Ce niveau vérifie la cohérence du fichier. La concordance avec le serveur se vérifie depuis le notebook.';
+const ECART_RECALL_ALERTE_MESSAGE =
+  'Écart important entre la validation interne et le test serveur : le modèle ne généralise pas à ces données. Expliquez ce constat dans votre rapport.';
+
+function renderF1Cell(f1Value) {
+  if (f1Value != null) {
+    return `${(f1Value * 100).toFixed(2)}%`;
+  }
+  return (
+    <span
+      title={F1_NULL_TOOLTIP}
+      className="inline-flex items-center space-x-1 text-zinc-500 underline decoration-dotted underline-offset-4 cursor-help"
+    >
+      <span>non calculé</span>
+      <HelpCircle className="w-3 h-3 text-zinc-500 flex-shrink-0" />
+    </span>
+  );
+}
 
 export default function TpVerifySection() {
   const [jsonFile, setJsonFile] = useState(null);
@@ -76,6 +99,18 @@ export default function TpVerifySection() {
   const partie4Part = metricsByPart.find((m) => m.key === 'partie4_serveur');
   const partie7Part = metricsByPart.find((m) => m.key === 'partie7_site');
 
+  const isConcordanceServeur = report?.niveau_verification === 'concordance_serveur';
+  const hasComparisonF1 =
+    Boolean(partie3Part && partie4Part) &&
+    (partie3Part.f1 != null || partie4Part.f1 != null);
+
+  const recallGapAbs =
+    partie3Part?.recall != null && partie4Part?.recall != null
+      ? Math.abs(partie3Part.recall - partie4Part.recall)
+      : null;
+  const hasHighRecallGap =
+    recallGapAbs != null && recallGapAbs > ECART_RECALL_ALERTE;
+
   const chartData = metricsByPart
     .filter((m) => m.recall != null || m.taux_fp != null)
     .map((m) => ({
@@ -103,7 +138,7 @@ export default function TpVerifySection() {
           </div>
         </ScrollReveal>
 
-        <ScrollReveal direction="up" delay={0.1}>
+        <ScrollReveal direction="up">
           <div className="rounded-3xl bg-[#0c0c0e] border border-[#1a1a1e] p-6 sm:p-8 backdrop-blur-xl shadow-2xl space-y-6">
             <ol className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
               <li className="p-4 rounded-2xl bg-black/70 border border-zinc-800">
@@ -241,21 +276,26 @@ export default function TpVerifySection() {
                     <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
                       Niveau de vérification
                     </span>
-                    <div className="mt-2">
+                    <div className="mt-2 space-y-2">
                       <span
                         className={`inline-flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-mono font-semibold border ${
-                          report.niveau_verification === 'concordance_serveur'
+                          isConcordanceServeur
                             ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/60'
-                            : 'bg-amber-950/60 text-amber-300 border-amber-700/60'
+                            : 'bg-zinc-900 text-zinc-300 border-zinc-700'
                         }`}
                       >
-                        {report.niveau_verification === 'concordance_serveur' ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                        {isConcordanceServeur ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
                         ) : (
-                          <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                          <Info className="w-3.5 h-3.5 text-zinc-400 flex-shrink-0" />
                         )}
                         <span>{report.niveau_verification_label || report.niveau_verification}</span>
                       </span>
+                      {!isConcordanceServeur && (
+                        <p className="text-[11px] leading-snug text-zinc-400">
+                          {COHERENCE_LEVEL_NOTE}
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -284,6 +324,27 @@ export default function TpVerifySection() {
                     <div className="mt-2 text-2xl font-bold font-mono text-blue-400">
                       {report.sklearn_version || '—'}
                     </div>
+                  </div>
+                </div>
+
+                <div className="p-4 sm:p-5 rounded-2xl bg-zinc-950/90 border border-zinc-800 text-xs space-y-2">
+                  <div className="flex items-center space-x-2 text-zinc-200 font-semibold">
+                    <HelpCircle className="w-4 h-4 text-blue-400 flex-shrink-0" />
+                    <span>Comment lire ce rapport</span>
+                  </div>
+                  <div className="space-y-1 text-zinc-400 leading-relaxed">
+                    <p>
+                      <strong className="text-zinc-200">Concordance serveur :</strong> les métriques et chaque prédiction du CSV correspondent exactement à la dernière soumission enregistrée sur le serveur.
+                    </p>
+                    <p>
+                      <strong className="text-zinc-200">Cohérence seulement :</strong> la structure et les calculs internes du rendu sont conformes, sans comparaison directe avec une soumission serveur authentifiée.
+                    </p>
+                    <p>
+                      <strong className="text-zinc-200">Recall (rappel) :</strong> part des attaques réelles correctement détectées par le modèle parmi l&apos;ensemble des attaques présentes.
+                    </p>
+                    <p>
+                      <strong className="text-zinc-200">Taux FP (faux positifs) :</strong> part du trafic légitime classée à tort comme attaque DDoS (fausses alertes).
+                    </p>
                   </div>
                 </div>
 
@@ -381,7 +442,7 @@ export default function TpVerifySection() {
                                 {m.precision != null ? `${(m.precision * 100).toFixed(2)}%` : '—'}
                               </td>
                               <td className="py-2.5 px-3 text-zinc-300">
-                                {m.f1 != null ? `${(m.f1 * 100).toFixed(2)}%` : '—'}
+                                {m.key === 'partie7_site' ? '—' : renderF1Cell(m.f1)}
                               </td>
                               <td className="py-2.5 px-3 font-semibold text-zinc-300">
                                 {m.taux_fp != null ? `${(m.taux_fp * 100).toFixed(2)}%` : '—'}
@@ -449,6 +510,22 @@ export default function TpVerifySection() {
                                   : '—'}
                               </td>
                             </tr>
+                            {hasComparisonF1 && (
+                              <tr>
+                                <td className="py-2.5 px-2 font-sans text-zinc-300">F1</td>
+                                <td className="py-2.5 px-2 text-blue-400">
+                                  {renderF1Cell(partie3Part.f1)}
+                                </td>
+                                <td className="py-2.5 px-2 text-emerald-400">
+                                  {renderF1Cell(partie4Part.f1)}
+                                </td>
+                                <td className="py-2.5 px-2 text-zinc-200">
+                                  {partie3Part.f1 != null && partie4Part.f1 != null
+                                    ? `${((partie3Part.f1 - partie4Part.f1) * 100).toFixed(2)} pts`
+                                    : '—'}
+                                </td>
+                              </tr>
+                            )}
                             <tr>
                               <td className="py-2.5 px-2 font-sans text-zinc-300">Taux FP</td>
                               <td className="py-2.5 px-2 text-amber-400">
@@ -465,6 +542,13 @@ export default function TpVerifySection() {
                             </tr>
                           </tbody>
                         </table>
+
+                        {hasHighRecallGap && (
+                          <div className="p-3.5 rounded-xl bg-amber-950/40 border border-amber-700/70 text-amber-200 text-xs flex items-start space-x-2.5">
+                            <AlertTriangle className="w-4 h-4 flex-shrink-0 text-amber-400 mt-0.5" />
+                            <span>{ECART_RECALL_ALERTE_MESSAGE}</span>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -516,7 +600,7 @@ export default function TpVerifySection() {
                             contentStyle={{
                               backgroundColor: '#09090b',
                               borderColor: '#27272a',
-                              borderRadius: '0.75rem',
+                              borderRadius: '12px',
                               fontSize: '12px',
                               color: '#fff',
                             }}
