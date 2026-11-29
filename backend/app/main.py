@@ -50,6 +50,11 @@ from backend.app.tp_store import (
     is_valid_student_token,
     record_tp_event,
 )
+from backend.app.tp_train import (
+    TrainSampleNotConfiguredError,
+    TrainSampleUnavailableError,
+    get_train_sample_bytes,
+)
 from backend.app.tp_verifier import verify_tp_submission
 
 predictor_service: AttackPredictor | None = None
@@ -414,6 +419,35 @@ async def get_tp_test_features(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(err),
         ) from err
+
+
+@app.get(
+    f"{settings.API_PREFIX}/tp/train-sample",
+    tags=["Vérification TP"],
+)
+async def get_tp_train_sample(
+    token: Annotated[str, Depends(require_student_token)],
+) -> Response:
+    """
+    Télécharge l'échantillon d'entraînement CSV depuis le dataset privé Hugging Face.
+    Requiert un jeton étudiant valide (401 si absent, inconnu ou révoqué).
+    """
+    try:
+        csv_bytes = get_train_sample_bytes()
+    except (TrainSampleNotConfiguredError, TrainSampleUnavailableError) as err:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(err),
+        ) from None
+
+    record_tp_event(hash_token(token), "train_download_ok")
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": "attachment; filename=echantillon_entrainement_2017.csv"
+        },
+    )
 
 
 @app.post(

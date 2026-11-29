@@ -39,6 +39,9 @@ class Settings:
     ADMIN_TOKEN: str = os.getenv("ADMIN_TOKEN", "")
     TP_LABELS_PATH: str = os.getenv("TP_LABELS_PATH", "")
     TP_LABELS_JSON: str = os.getenv("TP_LABELS_JSON", "")
+    TP_TRAIN_REPO: str = os.getenv("TP_TRAIN_REPO", "")
+    TP_TRAIN_FILE: str = os.getenv("TP_TRAIN_FILE", "")
+    HF_TOKEN: str = os.getenv("HF_TOKEN", "")
     TP_DB_PATH: Path = Path(
         os.getenv("TP_DB_PATH", str((ROOT_DIR / "data" / "tp_tracking.db").resolve()))
     )

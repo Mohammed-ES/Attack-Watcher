@@ -5,13 +5,16 @@ Utilise SQLite avec hachage SHA-256 des jetons. Aucun nom d'étudiant n'est stoc
 
 from __future__ import annotations
 
+import datetime as _dt
 import hashlib
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from backend.app.config import settings
+
+_UTC = getattr(_dt, "UTC", None) or timezone(timedelta(0))
 
 
 def hash_token(raw_token: str) -> str:
@@ -45,11 +48,32 @@ def init_tp_db(db_path: Path | None = None) -> None:
             CREATE TABLE IF NOT EXISTS tp_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 token_hash TEXT NOT NULL,
-                type TEXT NOT NULL CHECK(type IN ('verify_ok', 'verify_error', 'submit_ok')),
+                type TEXT NOT NULL CHECK(type IN ('verify_ok', 'verify_error', 'submit_ok', 'train_download_ok')),
                 created_at TEXT NOT NULL
             )
             """
         )
+        # Migration transparente si une ancienne table tp_events existe sans 'train_download_ok'
+        schema_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'tp_events'"
+        ).fetchone()
+        if schema_row and schema_row["sql"] and "train_download_ok" not in schema_row["sql"]:
+            conn.execute(
+                """
+                CREATE TABLE tp_events_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    token_hash TEXT NOT NULL,
+                    type TEXT NOT NULL CHECK(type IN ('verify_ok', 'verify_error', 'submit_ok', 'train_download_ok')),
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                "INSERT INTO tp_events_new (id, token_hash, type, created_at) SELECT id, token_hash, type, created_at FROM tp_events"
+            )
+            conn.execute("DROP TABLE tp_events")
+            conn.execute("ALTER TABLE tp_events_new RENAME TO tp_events")
+
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_tp_events_type_date ON tp_events(type, created_at)"
         )
@@ -60,7 +84,7 @@ def init_tp_db(db_path: Path | None = None) -> None:
         # Provisionnement initial depuis STUDENT_TOKENS (sans réactiver un jeton déjà révoqué)
         raw_tokens = settings.STUDENT_TOKENS.strip()
         if raw_tokens:
-            now = datetime.now(UTC).isoformat()
+            now = datetime.now(_UTC).isoformat()
             for tok in (t.strip() for t in raw_tokens.split(",") if t.strip()):
                 t_hash = hash_token(tok)
                 conn.execute(
@@ -77,7 +101,7 @@ def register_student_token(raw_token: str, db_path: Path | None = None) -> str:
     """Enregistre ou réactive un jeton étudiant et retourne son token_hash."""
     init_tp_db(db_path)
     t_hash = hash_token(raw_token)
-    now = datetime.now(UTC).isoformat()
+    now = datetime.now(_UTC).isoformat()
     with _get_connection(db_path) as conn:
         conn.execute(
             """
@@ -95,7 +119,7 @@ def revoke_student_token(raw_token: str, db_path: Path | None = None) -> None:
     """Révoque un jeton étudiant."""
     init_tp_db(db_path)
     t_hash = hash_token(raw_token)
-    now = datetime.now(UTC).isoformat()
+    now = datetime.now(_UTC).isoformat()
     with _get_connection(db_path) as conn:
         conn.execute(
             "UPDATE student_tokens SET revoked = 1, revoked_at = ? WHERE token_hash = ?",
@@ -121,7 +145,7 @@ def is_valid_student_token(raw_token: str, db_path: Path | None = None) -> bool:
 def count_daily_submits(token_hash: str, db_path: Path | None = None) -> int:
     """Compte les soumissions 'submit_ok' du jour UTC courant pour un token_hash."""
     init_tp_db(db_path)
-    today_prefix = datetime.now(UTC).strftime("%Y-%m-%d")
+    today_prefix = datetime.now(_UTC).strftime("%Y-%m-%d")
     with _get_connection(db_path) as conn:
         row = conn.execute(
             """
@@ -141,7 +165,7 @@ def record_tp_event(
 ) -> None:
     """Enregistre un événement anonymisé dans tp_events (aucun nom d'étudiant)."""
     init_tp_db(db_path)
-    now = datetime.now(UTC).isoformat()
+    now = datetime.now(_UTC).isoformat()
     with _get_connection(db_path) as conn:
         conn.execute(
             "INSERT INTO tp_events (token_hash, type, created_at) VALUES (?, ?, ?)",
@@ -153,7 +177,7 @@ def record_tp_event(
 def get_tp_stats(db_path: Path | None = None) -> dict[str, Any]:
     """Calcule les statistiques agrégées des événements TP pour /api/admin/tp-stats."""
     init_tp_db(db_path)
-    since_24h = (datetime.now(UTC) - timedelta(hours=24)).isoformat()
+    since_24h = (datetime.now(_UTC) - timedelta(hours=24)).isoformat()
     with _get_connection(db_path) as conn:
         distinct_row = conn.execute(
             "SELECT COUNT(DISTINCT token_hash) AS cnt FROM tp_events WHERE type = 'verify_ok'"
@@ -179,7 +203,8 @@ def get_tp_stats(db_path: Path | None = None) -> dict[str, Any]:
 
     last_24h_map = {"verify_ok": 0, "verify_error": 0, "submit_ok": 0}
     for row in last_24h_rows:
-        last_24h_map[row["type"]] = int(row["cnt"])
+        if row["type"] in last_24h_map:
+            last_24h_map[row["type"]] = int(row["cnt"])
 
     total_verify_ok = int(verify_ok_row["cnt"]) if verify_ok_row else 0
     total_verify_error = int(verify_err_row["cnt"]) if verify_err_row else 0
