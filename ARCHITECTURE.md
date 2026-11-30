@@ -180,7 +180,7 @@ Attack-Watcher/
 ### 7.2. Composants Principaux
 - `App.jsx`, `Navbar.jsx`, `Footer.jsx`, `HelloSection.jsx`, `ConsoleSection.jsx` : structure générale, navigation et statut temps réel `/api/health`.
 - `BenchmarkSection.jsx` : affiche dynamiquement les métriques et limitations de `/api/model-info`.
-- `ManualPrediction.jsx` & `CsvPrediction.jsx` : inférence unitaire (9 features) et analyse par lot CSV (limite 50 Mo).
+- `ManualPrediction.jsx` & `CsvPrediction.jsx` : inférence unitaire (9 features) et analyse par lot CSV (limite 50 Mo). Gère l'historique des 10 dernières analyses stocké en état local (non persisté).
 - `TpVerifySection.jsx` : dépôt des fichiers TP (`resultats_TP_NOM.json` et `predictions_TP_NOM.csv`, 5 Mo max), affichage du niveau de vérification, des contrôles, du tableau comparatif Partie 3 vs Partie 4 et de l'alerte d'écart (`ECART_RECALL_ALERTE = 0.20`).
 - `FaqSection.jsx` : documentation technique alignée sur le pipeline réel.
 

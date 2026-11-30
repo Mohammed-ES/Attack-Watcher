@@ -120,6 +120,7 @@ Conformément à `features.json` :
   - Lecture vectorisée sans saturation mémoire.
   - Restitution du nombre de lignes analysées, lignes en erreur, totaux Normal et DDoS, et résultats paginables.
 - **Export CSV Enrichi** : Téléchargement du fichier CSV augmenté des colonnes `Attack_Watcher_Prediction` et `DDoS_Probability`.
+- **Historique Local de Session** : Suivi des 10 dernières analyses de lots en mémoire locale (non persisté, perdu au rechargement de la page).
 - **Vérification TP (`tp-ai-cyber-3.0`)** : Contrôle du rendu étudiant (`resultats_TP_NOM.json` + `predictions_TP_NOM.csv`, 5 Mo max par fichier), avec niveau `concordance_serveur` (si authentifié et soumis) ou `coherence`.
 - **Transparence Totale** : Endpoint `GET /api/model-info` fournissant dynamiquement la version, la date, les métriques et les limitations directement depuis `features.json`.
 - **Aucune Donnée Simulée** : Si le modèle n'est pas chargé, `/api/health` renvoie le statut `degraded` (`model_loaded=False`) et les endpoints d'inférence répondent HTTP 503 (Service Indisponible).
