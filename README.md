@@ -10,6 +10,8 @@ Plateforme d'analyse et de détection d'attaques DDoS par Machine Learning.
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.4-38B2AC.svg?logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+Pour une description détaillée des flux, des routes API, du modèle et de la sécurité TP, consultez [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ---
 
 ## Sommaire
@@ -21,6 +23,8 @@ Plateforme d'analyse et de détection d'attaques DDoS par Machine Learning.
 - [Fonctionnalités du Système](#fonctionnalités-du-système)
 - [Architecture & Technologies](#architecture--technologies)
 - [Installation et Démarrage Rapide](#installation-et-démarrage-rapide)
+- [Déploiement Hugging Face Spaces](#déploiement-hugging-face-spaces)
+- [Déploiement Vercel](#déploiement-vercel)
 - [Tests et Qualité de Code](#tests-et-qualité-de-code)
 - [Licence](#licence)
 
@@ -116,7 +120,8 @@ Conformément à `features.json` :
   - Lecture vectorisée sans saturation mémoire.
   - Restitution du nombre de lignes analysées, lignes en erreur, totaux Normal et DDoS, et résultats paginables.
 - **Export CSV Enrichi** : Téléchargement du fichier CSV augmenté des colonnes `Attack_Watcher_Prediction` et `DDoS_Probability`.
-- **Historique Local de Session** : Suivi des 10 dernières analyses de lots en mémoire locale.
+- **Historique Local de Session** : Suivi des 10 dernières analyses de lots en mémoire locale (non persisté, perdu au rechargement de la page).
+- **Vérification TP (`tp-ai-cyber-3.0`)** : Contrôle du rendu étudiant (`resultats_TP_NOM.json` + `predictions_TP_NOM.csv`, 5 Mo max par fichier), avec niveau `concordance_serveur` (si authentifié et soumis) ou `coherence`.
 - **Transparence Totale** : Endpoint `GET /api/model-info` fournissant dynamiquement la version, la date, les métriques et les limitations directement depuis `features.json`.
 - **Aucune Donnée Simulée** : Si le modèle n'est pas chargé, `/api/health` renvoie le statut `degraded` (`model_loaded=False`) et les endpoints d'inférence répondent HTTP 503 (Service Indisponible).
 
@@ -126,23 +131,29 @@ Conformément à `features.json` :
 
 ```text
 Attack-Watcher/
+├── app.py                              # Entrée Hugging Face Spaces (Gradio + FastAPI)
+├── requirements.txt                    # Dépendances Python du Space
 ├── ml/
 │   └── artifacts/
-│       ├── model.joblib        # Pipeline scikit-learn (SimpleImputer + RandomForestClassifier)
-│       └── features.json        # Métadonnées, métriques réelles et limitations
+│       ├── model.joblib                # Pipeline scikit-learn (SimpleImputer + RandomForestClassifier)
+│       └── features.json               # Métadonnées, métriques réelles et limitations
 ├── backend/
 │   ├── app/
-│   │   ├── main.py             # Routes FastAPI, gestion des erreurs 413/422/503, /api/model-info
-│   │   ├── config.py           # Résolution absolue des chemins (Path(__file__)) et limite 50 Mo
-│   │   ├── schemas.py          # Modèles Pydantic v2 (9 features, CsvSummary, ModelInfoResponse)
-│   │   └── predictor.py        # Moteur d'inférence vectorisé sans simulation ni scaler
-│   ├── tests/
-│   │   └── test_api.py         # Tests Pytest (9 tests unitaires et d'intégration)
-│   └── requirements.txt        # Dépendances figées (scikit-learn==1.6.1)
+│   │   ├── main.py                     # Routes FastAPI, gestion des erreurs 413/422/503, TP & Admin
+│   │   ├── config.py                   # Résolution absolue des chemins et variables d'environnement
+│   │   ├── schemas.py                  # Modèles Pydantic v2
+│   │   ├── predictor.py                # Moteur d'inférence vectorisé sans simulation ni scaler
+│   │   ├── tp_store.py                 # Authentification Google OAuth, code séance et SQLite
+│   │   ├── tp_service.py               # Sous-échantillon déterministe et évaluation /api/tp/submit
+│   │   ├── tp_train.py                 # Téléchargement sécurisé de l'échantillon d'entraînement
+│   │   └── tp_verifier.py              # Vérificateur de rendus TP (format tp-ai-cyber-3.0)
+│   ├── tests/                          # 47 tests Pytest (test_api, test_tp_student_and_admin, test_tp_train, test_tp_verify)
+│   ├── requirements.txt                # Dépendances backend figées (scikit-learn==1.6.1)
+│   └── requirements-dev.txt            # Outils de développement/CI (ruff, pytest)
 └── frontend/
     └── src/
-        ├── components/         # Composants UI (Console, CSV, Saisie, Historique 10, Benchmark)
-        └── services/           # api.js (appels API stricts sans fallback simulé)
+        ├── components/                 # Composants UI (Console, CSV, Saisie, Verify TP, Benchmark)
+        └── services/                   # api.js (appels API stricts sans fallback simulé)
 ```
 
 ---
@@ -167,7 +178,7 @@ uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
 
 Avec Python 3.13 et `scikit-learn==1.6.1`, `ml/artifacts/model.joblib` se charge directement sans adaptateur de compatibilité `_fill_dtype`.
 
-#### Variables d'environnement et persistance (Hugging Face Spaces / Docker)
+#### Variables d'environnement et persistance (Hugging Face Spaces)
 
 | Variable | Description |
 | :--- | :--- |
@@ -180,14 +191,14 @@ Avec Python 3.13 et `scikit-learn==1.6.1`, `ml/artifacts/model.joblib` se charge
 | `TP_TRAIN_FILE` | Nom du fichier CSV d'entraînement dans le dataset privé |
 | `TP_LABELS_JSON` | Contenu JSON ou CSV des étiquettes du jeu de test TP injecté via secret d'environnement |
 | `CORS_ORIGINS` | Origine(s) CORS autorisée(s), séparées par des virgules (aucune origine par défaut en production) |
-| `TP_DB_PATH` | Chemin vers la base SQLite des événements anonymisés `tp_events` |
+| `TP_DB_PATH` | Chemin vers la base SQLite des événements et soumissions (`tp_events`, `tp_submissions`) |
 
 > **Authentification Google Colab & code de séance** :  
 > Les routes étudiantes (`GET /api/tp/train-sample`, `GET /api/tp/test-features`, `POST /api/tp/submit`) exigent un jeton OAuth Google valide (`Authorization: Bearer <token>`) contenant les permissions `openid` et `email` ainsi que l'en-tête `X-Code-Seance`. L'identité interne est dérivée uniquement du champ stable `sub` salé par `SEANCE_SALT` (aucune adresse e-mail n'est utilisée, stockée ou journalisée).  
 > Le jeton OAuth Google généré dans Colab expire après environ une heure : en cas de réponse HTTP `401` après ce délai, l'étudiant relance simplement la cellule de configuration dans son notebook pour obtenir un nouveau jeton tout en conservant le même identifiant stable `sub` et le même sous-échantillon de test.
 
 > **Persistance sur disque éphémère (Hugging Face Spaces)** :  
-> Les événements `tp_events` et les compteurs quotidiens sont stockés dans SQLite (`TP_DB_PATH`) sur disque éphémère et peuvent être perdus lors d'un redémarrage du Space. L'endpoint `GET /api/admin/tp-stats` (protégé par `ADMIN_TOKEN`) renvoie un instantané JSON que l'enseignant peut sauvegarder.  
+> Les tables `tp_events` et `tp_submissions` ainsi que les compteurs quotidiens sont stockés dans SQLite (`TP_DB_PATH`) sur disque éphémère et peuvent être perdus lors d'un redémarrage du Space. L'endpoint `GET /api/admin/tp-stats` (protégé par `ADMIN_TOKEN`) renvoie un instantané JSON que l'enseignant peut sauvegarder.  
 > `/api/health` reste accessible sans authentification pour la supervision du fournisseur d'hébergement.
 > La limite d'import pour `/api/tp/verify` est fixée à **5 Mo** (`TP_MAX_UPLOAD_SIZE = 5 * 1024 * 1024`), contre **50 Mo** (`MAX_UPLOAD_SIZE = 50 * 1024 * 1024`) pour l'analyse par lot `/api/predict-csv`.
 
@@ -204,10 +215,33 @@ L'interface web est accessible sur `http://localhost:5173`.
 
 ---
 
+## Déploiement Hugging Face Spaces
+
+Le backend est déployé sur le Space `Mohammed-ES/attack-watcher-api` (SDK **Gradio**, Python **3.13**, visibilité publique) :
+1. **Fichiers à copier manuellement** vers le dépôt du Space :
+   - `app.py` (point d'entrée Gradio montant FastAPI sur le port `7860`)
+   - `backend/app/`
+   - `ml/artifacts/`
+   - `requirements.txt`
+2. **Secrets à créer** dans *Settings → Variables and secrets* du Space (noms uniquement) :
+   `SEANCE_CODE`, `SEANCE_VALID_UNTIL`, `SEANCE_SALT`, `ADMIN_TOKEN`, `HF_TOKEN`, `TP_TRAIN_REPO`, `TP_TRAIN_FILE`, `TP_LABELS_JSON`, `CORS_ORIGINS` (et optionnellement `TP_DB_PATH`, `TP_LABELS_PATH`, `GOOGLE_TOKENINFO_URL`).
+3. **Redémarrage et contrôle** : redémarrer le Space puis vérifier `GET /api/health` (`status: "healthy"`, `model_loaded: true`).
+
+---
+
+## Déploiement Vercel
+
+Le frontend est déployé sur Vercel à partir de la racine du dépôt (`vercel.json` + `package.json`) :
+- Configurer la variable `VITE_API_BASE_URL` en **Production** et **Preview** avec l'URL de l'API (ex. `https://mohammed-es-attack-watcher-api.hf.space/api`).
+- **Aucun secret** ne doit être défini côté frontend.
+- Tout changement de `VITE_API_BASE_URL` nécessite un redéploiement.
+
+---
+
 ## Tests et Qualité de Code
 
 ```bash
-# Exécution des 23 tests Pytest (inférence unitaire/CSV, rejets 422/413/503, TP verify/submit/stats)
+# Exécution des 47 tests Pytest (inférence unitaire/CSV, rejets 422/413/503, TP verify/submit/train/stats)
 .\.venv313\Scripts\pytest backend/tests -v
 
 # Vérification du code Python avec Ruff
