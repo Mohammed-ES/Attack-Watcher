@@ -1,59 +1,56 @@
 # Architecture Technique - Attack Watcher
 
-Ce document détaille l'architecture globale, les choix de conception, le pipeline d'apprentissage automatique (Machine Learning) et les flux de données du système **Attack Watcher**.
+Ce document détaille l'architecture globale, le déploiement, la sécurité, le pipeline Machine Learning et les flux de données réels du système **Attack Watcher**.
 
 ---
 
 ## 1. Vue d'Ensemble du Système
 
-Attack Watcher est structuré selon une architecture modulaire trois tiers :
-1. **Couche Présentation (Frontend)** : Interface web réactive construite avec React 19, Vite 8, Tailwind CSS, Framer Motion et Lucide Icons.
-2. **Couche Service & Inférence (Backend)** : API REST asynchrone haute performance propulsée par FastAPI et Pydantic v2.
-3. **Couche Apprentissage & Artefacts (Machine Learning)** : Pipeline scikit-learn unifié (`SimpleImputer` + `RandomForestClassifier`) entraîné hors-ligne sur les datasets de référence CIC-IDS2017 et CIC-DDoS2019, et sérialisé dans `ml/artifacts/`.
+Attack Watcher repose sur une architecture distribuée composée de sept briques complémentaires :
+1. **Navigateur client** : exécute l'interface web React 19 / Vite 8 et émet les requêtes HTTP vers le backend.
+2. **Vercel (Frontend statique)** : héberge le build de production (`dist/`) généré par Vite et configuré via `vercel.json` et `package.json`.
+3. **Hugging Face Space (`Mohammed-ES/attack-watcher-api`)** : héberge l'API FastAPI encapsulée dans Gradio via `app.py` (Python 3.13, port `7860`, visibilité publique).
+4. **Google Colab & Google OAuth (`tokeninfo`)** : utilisé par les étudiants pour authentifier leurs appels TP avec un jeton Google OAuth (`sub`) et un code de séance temporaire.
+5. **Dataset privé Hugging Face (`TP_TRAIN_REPO`)** : stocke l'échantillon d'entraînement téléchargé à la volée par le backend via `HF_TOKEN`.
+6. **Base SQLite locale (`TP_DB_PATH`)** : persiste les événements anonymisés (`tp_events`) et les dernières soumissions (`tp_submissions`) sur disque éphémère.
+7. **GitHub Actions (`.github/workflows/ci.yml`)** : exécute le lint Ruff, les 47 tests Pytest, le lint ESLint et le build Vite sur chaque push et pull request.
 
 ```mermaid
 flowchart TD
-    subgraph Client["Client Web (React 19 + Vite 8)"]
-        UI_Form["Saisie Manuelle (9 Features)"]
-        UI_CSV["Import Fichier CSV (Limite 50 Mo)"]
-        UI_Benchmark["Section Benchmark & Métriques (/api/model-info)"]
-        UI_History["Historique Local (10 analyses)"]
-        UI_Export["Téléchargement CSV Enrichi"]
-    end
-
-    subgraph Gateway["Serveur Backend (FastAPI)"]
-        Router["Routeur & Contrôle CORS"]
-        Val["Validation Pydantic v2 & 50 Mo Check"]
-        Engine["Moteur d'Inférence AttackPredictor"]
-        InfoRoute["GET /api/model-info"]
-        HealthRoute["GET /api/health"]
-    end
-
-    subgraph ML_Artifacts["Artefacts Machine Learning (ml/artifacts/)"]
-        ModelArtifact["model.joblib (Pipeline: SimpleImputer + RandomForestClassifier)"]
-        MetaFile["features.json (Métadonnées, Métriques Réelles, Limitations)"]
-    end
-
-    UI_Form -->|POST /api/predict| Router
-    UI_CSV -->|POST /api/predict-csv| Router
-    UI_Benchmark -->|GET /api/model-info| InfoRoute
-    Client -->|GET /api/health| HealthRoute
-    UI_Export -->|POST /api/download-annotated-csv| Router
-    Router --> Val
-    Val --> Engine
-    InfoRoute -->|Lecture directe| MetaFile
-    Engine -.->|Chargement absolu Path(__file__)| ModelArtifact
-    Engine -.->|Chargement absolu Path(__file__)| MetaFile
-    Engine -->|Prédictions & Probabilités| Client
+    Browser["Navigateur Web"] -->|"Charge le frontend statique"| Vercel["Vercel Frontend dist"]
+    Browser -->|"Appels REST /api/*"| HFSpace["Hugging Face Space app.py port 7860"]
+    HFSpace -->|"Monte FastAPI sur /"| FastAPI["Backend FastAPI backend.app.main"]
+    FastAPI -->|"Charge au demarrage"| Artifacts["Artefacts ML ml/artifacts"]
+    Colab["Notebook Google Colab"] -->|"Obtient jeton OAuth"| GoogleOAuth["Google OAuth tokeninfo"]
+    Colab -->|"GET /api/tp/train-sample, test-features et POST submit"| FastAPI
+    FastAPI -->|"Valide access_token et lit sub"| GoogleOAuth
+    FastAPI -->|"Telecharge via HF_TOKEN"| HFDataset["Dataset prive Hugging Face"]
+    FastAPI -->|"Lit et ecrit tp_events et tp_submissions"| SQLite["SQLite TP_DB_PATH sur disque ephemere"]
+    GitHub["GitHub Push et PR"] -->|"Declenche"| CI["GitHub Actions Ruff, Pytest, ESLint, Vite build"]
 ```
 
 ---
 
-## 2. Pipeline Machine Learning
+## 2. Déploiement
+
+### 2.1. Frontend sur Vercel
+- **Build & répertoire de sortie** : `vercel.json` définit `"outputDirectory": "dist"` et les réécritures SPA vers `/index.html` (hors `/api/`). Le script `build` du `package.json` racine compile `frontend/` puis copie `frontend/dist` vers `dist/`.
+- **Variable d'environnement** : `VITE_API_BASE_URL` doit être définie dans les environnements **Production** et **Preview** sur Vercel (à défaut, `frontend/src/services/api.js` utilise `DEFAULT_PROD_API` en production).
+- **Redéploiement** : comme Vite injecte les variables `VITE_*` au moment du build, tout changement de `VITE_API_BASE_URL` exige un redéploiement Vercel. Aucun secret backend n'est présent côté frontend.
+
+### 2.2. Backend sur Hugging Face Spaces
+- **Space cible** : `Mohammed-ES/attack-watcher-api` (SDK **Gradio**, point d'entrée `app.py`, Python **3.13**, port **7860**, visibilité publique).
+- **Entrée `app.py`** : importe `backend.app.main:app`, crée une page d'accueil Gradio minimale avec liens vers `/docs` et `/api/health`, et monte FastAPI sur `/` via `gr.mount_gradio_app(fastapi_app, demo, path="/")`.
+- **Synchronisation manuelle** : la copie de `app.py`, `backend/app`, `ml/artifacts` et `requirements.txt` vers le dépôt du Space est une **étape manuelle** (il n'existe pas de synchronisation automatique depuis GitHub).
+- **Secrets du Space** : configurés exclusivement dans les paramètres (*Settings → Variables and secrets*) du Space : `SEANCE_CODE`, `SEANCE_VALID_UNTIL`, `SEANCE_SALT`, `ADMIN_TOKEN`, `HF_TOKEN`, `TP_TRAIN_REPO`, `TP_TRAIN_FILE`, `TP_LABELS_JSON`, `CORS_ORIGINS` (et optionnellement `TP_DB_PATH`, `TP_LABELS_PATH`, `GOOGLE_TOKENINFO_URL`).
+
+---
+
+## 3. Pipeline Machine Learning
 
 L'entraînement du modèle a été réalisé dans un notebook externe. Les artefacts résultants sont conservés tels quels dans `ml/artifacts/`.
 
-### 2.1. Sélection des 9 Caractéristiques (Sans Destination Port)
+### 3.1. Sélection des 9 Caractéristiques (Sans Destination Port)
 La variable `Destination Port` a été retirée pour éviter tout surapprentissage dépendant d'un port spécifique (ex: port 80 ou 443). Le modèle s'appuie strictement sur 9 métriques de dynamique de flux réseau :
 
 | # | Feature | Description | Rôle dans la détection |
@@ -68,7 +65,7 @@ La variable `Destination Port` a été retirée pour éviter tout surapprentissa
 | 8 | `Flow IAT Mean` | Intervalle moyen entre paquets | Détecte une cadence d'émission anormalement élevée. |
 | 9 | `ACK Flag Count` | Présence du drapeau TCP ACK | Analyse le protocole de signalement TCP. |
 
-### 2.2. Composition du Pipeline et Élimination des Fuites (Anti-Leakage)
+### 3.2. Composition du Pipeline et Élimination des Fuites (Anti-Leakage)
 - **Structure** : `sklearn.pipeline.Pipeline` contenant :
   1. `SimpleImputer(strategy='median')` : Imputation des valeurs manquantes (`NaN`) via la médiane calculée sur le jeu d'entraînement.
   2. `RandomForestClassifier(class_weight='balanced', max_depth=20, min_samples_leaf=5, n_jobs=-1, random_state=42)` : Forêt d'arbres décisionnels.
@@ -76,7 +73,7 @@ La variable `Destination Port` a été retirée pour éviter tout surapprentissa
 - **Architecture Dédiée** : Le modèle de production est exclusivement le `RandomForestClassifier`.
 - **Étanchéité des Données** : L'entraînement et le test ont été conduits sur des sous-ensembles et fichiers strictement disjoints. L'imputation est encapsulée dans le pipeline et ajustée (`fit`) uniquement sur le train set.
 
-### 2.3. Évaluation Réelle sur Test Externe
+### 3.3. Évaluation Réelle sur Test Externe
 Les métriques proviennent directement de l'évaluation sur le jeu de test externe réservé (documentées dans `ml/artifacts/features.json`) :
 - **Jeu Global (5 374 929 flux)** :
   - Exactitude (Accuracy) : 99.61 %
@@ -94,60 +91,104 @@ Les métriques proviennent directement de l'évaluation sur le jeu de test exter
 
 ---
 
-## 3. Architecture Backend (FastAPI)
+## 4. Architecture Backend (FastAPI)
 
-### 3.1. Organisation des Modules
-- `backend/app/main.py` : Contrôleurs de routes, cycle de vie (`lifespan`), middleware CORS et gestion des exceptions HTTP (413, 422, 503).
-- `backend/app/config.py` : Résolution des chemins de fichiers au moyen de `pathlib.Path(__file__)` pour assurer un chargement indépendant du répertoire d'exécution, et définition de la limite maximale d'envoi (50 Mo).
-- `backend/app/schemas.py` : Définition des schémas Pydantic v2 (contrôle de validation des 9 features, schéma d'inférence unitaire, statistiques de lot, et schéma complet pour `ModelInfoResponse`).
-- `backend/app/predictor.py` : Service singleton encapsulant le chargement de `model.joblib` et `features.json`, effectuant le nettoyage vectoriel et calculant les prédictions (`predict`) et probabilités d'attaque (`predict_proba`).
+### 4.1. Organisation des Modules et Arborescence Réelle
 
-### 3.2. Contrat des Points d'Accès
+```text
+Attack-Watcher/
+├── app.py                               # Entrée Hugging Face Spaces (Gradio + FastAPI sur port 7860)
+├── requirements.txt                     # Dépendances Python du Space (incluant huggingface_hub)
+├── package.json                         # Script build racine pour Vercel (copie frontend/dist -> dist/)
+├── vercel.json                          # Configuration Vercel (outputDirectory: dist, rewrites SPA)
+├── pytest.ini                           # Configuration Pytest (pythonpath = ., testpaths = backend/tests)
+├── ml/
+│   └── artifacts/
+│       ├── model.joblib                 # Pipeline scikit-learn 1.6.1
+│       └── features.json                # Métadonnées, métriques réelles et limitations
+├── backend/
+│   ├── app/
+│   │   ├── main.py                      # Routes FastAPI, lifespan, CORS, dépendances d'authentification
+│   │   ├── config.py                    # Constantes, chemins absolus Path(__file__) et variables d'env
+│   │   ├── schemas.py                   # Modèles Pydantic v2 (inférence, /model-info, TP verify/submit/stats)
+│   │   ├── predictor.py                 # Chargement tolérant des artefacts et inférence vectorisée
+│   │   ├── tp_store.py                  # Vérification Google tokeninfo, code séance, empreinte et SQLite
+│   │   ├── tp_service.py                # Sous-échantillon déterministe (150 lignes) et évaluation /tp/submit
+│   │   ├── tp_train.py                  # Téléchargement sécurisé de l'échantillon depuis dataset HF privé
+│   │   └── tp_verifier.py               # Vérification des rendus TP au format tp-ai-cyber-3.0
+│   ├── tests/
+│   │   ├── test_api.py                  # Tests santé, inférence unitaire/CSV, erreurs 413/422/503
+│   │   ├── test_tp_student_and_admin.py # Tests OAuth Google, code séance, empreinte, rate limit, admin
+│   │   ├── test_tp_train.py             # Tests téléchargement sécurisé /api/tp/train-sample
+│   │   └── test_tp_verify.py            # Tests vérificateur tp-ai-cyber-3.0 et migration SQLite
+│   ├── requirements.txt                 # Dépendances backend (runtime + CI)
+│   └── requirements-dev.txt             # Outils de dev/CI (ruff, pytest)
+└── frontend/
+    └── src/
+        ├── components/                  # Sections UI (Console, CsvPrediction, TpVerifySection, etc.)
+        └── services/api.js              # Appels fetch avec timeouts et sans données simulées
+```
 
-| Méthode | Route | Description | Code de Réponse Principal |
+### 4.2. Routes API (`backend/app/main.py`, préfixe `/api`)
+
+| Méthode | Chemin | Protection | Réponses d'erreur principales |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/health` | Diagnostic de santé du service et vérification du chargement du modèle | 200 (OK) / 200 (Degraded si modèle absent) |
-| `GET` | `/api/model-info` | Expose l'intégralité des métadonnées de `features.json` sans calcul simulé | 200 (OK) / 503 (Si indisponible) |
-| `POST` | `/api/predict` | Classification d'un flux unitaire via les 9 features | 200 (OK) / 422 (Invalide) / 503 (Modèle indisponible) |
-| `POST` | `/api/predict-csv` | Classification par lot à partir d'un fichier CSV (50 Mo max) | 200 (OK) / 413 (Trop gros) / 422 (Features manquantes) / 503 |
-| `POST` | `/api/download-annotated-csv` | Streaming du fichier CSV enrichi des colonnes de prédiction et de probabilité | 200 (Fichier attaché) / 413 / 422 / 503 |
-
-### 3.3. Règles de Validation et Codes d'Erreur
-1. **Features Manquantes (HTTP 422)** :
-   Lorsqu'un fichier CSV est téléversé, les noms de colonnes sont nettoyés (`strip()`). Si une ou plusieurs des 9 caractéristiques requises sont absentes, la requête est immédiatement refusée avec le code HTTP 422 et le message détaille explicitement la liste des colonnes manquantes :
-   ```json
-   {
-     "detail": "Colonnes obligatoires manquantes dans le fichier CSV: ['ACK Flag Count', 'Flow IAT Mean']"
-   }
-   ```
-   Les colonnes additionnelles ou superflues présentes dans le CSV sont ignorées sans bloquer le traitement.
-2. **Taille Excessif (HTTP 413)** :
-   Si le flux dépasse 50 Mo (52 428 800 octets), le serveur interrompt immédiatement le traitement et répond avec le code HTTP 413.
-3. **Valeurs Invalides ou Infinies** :
-   Les colonnes sélectionnées sont converties via `pd.to_numeric(errors="coerce")`, et les valeurs `+inf` / `-inf` sont remplacées par `np.nan`. Le nombre de lignes contenant au moins une valeur non conforme est reporté dans le champ `error_rows`. Le `SimpleImputer` du pipeline se charge de l'imputation médiane sans échec d'inférence.
-4. **Indisponibilité du Modèle (HTTP 503)** :
-   Aucun résultat factice ni prédiction simulée n'est produit. Si les artefacts sont introuvables ou corrompus, le statut de santé indique `degraded` et tout appel de prédiction retourne un code HTTP 503 explicite.
+| `GET` | `/api/health` | Publique | Toujours `200` (`status="healthy"` ou `"degraded"` si modèle absent) |
+| `GET` | `/api/model-info` | Publique | `503` si modèle/artefact non prêt |
+| `GET` | `/api/feature-importance` | Publique | `500` si extraction impossible, `503` si modèle non prêt |
+| `POST` | `/api/predict` | Publique | `422` (validation), `500` (erreur inférence), `503` (modèle non prêt) |
+| `POST` | `/api/predict-csv` | Publique | `413` (> 50 Mo), `422` (non `.csv` ou colonnes manquantes), `500`, `503` |
+| `POST` | `/api/download-annotated-csv` | Publique | `413` (> 50 Mo), `422` (non `.csv` ou colonnes manquantes), `500`, `503` |
+| `POST` | `/api/tp/verify` | Publique (enrichie si `Authorization` + `X-Code-Seance` valides) | `413` (> 5 Mo par fichier), `422` (JSON/CSV invalide), `500` |
+| `GET` | `/api/tp/test-features` | Protégée (`require_seance_session`) | `401` (jeton OAuth), `403` (code séance), `422`, `503` (`SEANCE_SALT` ou labels absents) |
+| `GET` | `/api/tp/train-sample` | Protégée (`require_seance_session`) | `401`, `403`, `503` (`TP_TRAIN_REPO` / `TP_TRAIN_FILE` / `HF_TOKEN` ou réseau) |
+| `POST` | `/api/tp/submit` | Protégée (`require_seance_session`) | `401`, `403`, `422`, `429` (> 5 soumissions/jour UTC), `503` |
+| `GET` | `/api/admin/tp-stats` | Protégée (`require_admin_token`) | `401` (jeton admin manquant ou invalide) |
 
 ---
 
-## 4. Architecture Frontend (React 19 + Vite 8)
+## 5. Accès Étudiant et Sécurité (`tp_store.py`, `tp_service.py`)
 
-### 4.1. Composants d'Interface
-- `App.jsx` : Orchestrateur principal intégrant la navigation fluide, le canvas interactif d'arrière-plan, et l'ensemble des sections fonctionnelles.
-- `BenchmarkSection.jsx` : Récupère dynamiquement les données depuis `/api/model-info` pour afficher la version, la date d'entraînement, les datasets, les métriques réelles (précision, rappel, F1, accuracy, taux de faux positifs), la matrice de confusion réelle, la mention "Prototype de recherche" et les limitations.
-- `ManualPrediction.jsx` : Formulaire de diagnostic unitaire pour les 9 features avec presets validés sur le modèle réel (`Trafic Normal` -> verdict Normal, `Attaque DDoS` -> verdict DDoS).
-- `CsvPrediction.jsx` : Zone de dépôt CSV, suivi des lignes analysées, des lignes en erreur, et gestion de l'historique des 10 dernières analyses stocké en état local.
-- `MetricsOverview.jsx` & `ResultsTable.jsx` : Synthèse globale du lot et tableau paginable affichant pour chaque flux le verdict et la probabilité DDoS continue.
-- `FaqSection.jsx` : Réponses techniques exactes alignées avec l'architecture réelle (anti-leakage, 9 features, SimpleImputer, absence de mise à l'échelle et modèle dédié).
-
-### 4.2. Absence Totale de Données Simulées
-Le service `frontend/src/services/api.js` communique exclusivement avec les points d'accès du backend FastAPI. Tout échec réseau ou code d'erreur HTTP (413, 422, 503) est intercepté et affiché clairement à l'utilisateur sans bascule vers un algorithme simulé ou un faux résultat.
+- **Authentification Google OAuth** : `verify_google_access_token` appelle `GOOGLE_TOKENINFO_URL` (`https://oauth2.googleapis.com/tokeninfo`), vérifie HTTP 200, `expires_in > 0`, `email_verified=true` et la présence des scopes `openid` et `email`. Seul l'identifiant stable `sub` (ou `user_id` à défaut) est extrait : **aucune adresse e-mail ni aucun jeton Bearer brut n'est stocké, journalisé ou renvoyé**.
+- **Code de séance** : `verify_seance_code` contrôle l'en-tête `X-Code-Seance` en temps constant (`hmac.compare_digest` après `strip().upper()`) et vérifie que l'horodatage UTC courant est antérieur ou égal à `SEANCE_VALID_UNTIL`.
+- **Empreinte anonymisée et sous-échantillon** : `compute_fingerprint` calcule `SHA-256(sub + SEANCE_SALT)` (et lève `SeanceNotConfiguredError` → HTTP `503` si `SEANCE_SALT` est vide). Cette empreinte détermine de façon déterministe un sous-échantillon de **150 lignes** dans `tp_service.py`.
+- **Quota quotidien** : `POST /api/tp/submit` limite chaque empreinte à **5 soumissions par jour UTC** (HTTP `429` au-delà), comptabilisées dans `tp_events`.
+- **Niveaux de vérification (`/api/tp/verify`)** :
+  - `concordance_serveur` : lorsque `Authorization` et `X-Code-Seance` sont valides et qu'une soumission existe dans `tp_submissions`, le serveur compare `total_predictions`, `recall`, `precision`, `f1`, `taux_fp`, `ids_sha256` et `preds_sha256` (hash SHA-256 des paires `id:pred` triées par `id`).
+  - `coherence` : sans jeton/séance valide ou sans soumission enregistrée, le vérificateur contrôle uniquement la cohérence interne du rendu (contrôle `coherence_partie4_serveur` au statut `warning`).
 
 ---
 
-## 5. Limites et Périmètre Opérationnel
+## 6. Vérification des Rendus TP (`tp_verifier.py`)
 
-Conformément à la documentation officielle des artefacts :
+- **Format attendu** : `format == "tp-ai-cyber-3.0"`, `sklearn_version == "1.6.1"`, présence des 5 sections (`partie3_validation_interne`, `partie4_serveur`, `partie5_anomalie`, `partie6_phishing`, `partie7_site`). Les anciens formats sont refusés.
+- **Contrôles effectués** :
+  1. `schema_json` : conformité du format, de la version scikit-learn et des types des 5 blocs.
+  2. `coherence_partie3_validation_interne`, `coherence_partie5_anomalie`, `coherence_partie6_phishing` : `vp + fn + fp + vn > 0` et cohérence de `recall_positif`, `precision_positif` et `taux_fp` à `0.0001` près.
+  3. `coherence_partie4_serveur` : métriques dans `[0, 1]`, `total_predictions ==` nombre de lignes du CSV, et comparaison avec `tp_submissions` si disponible.
+  4. `coherence_csv` : colonnes exactement `['id', 'pred']`, `id` entiers uniques, `pred` dans `{0, 1}`, taille ≤ 5 Mo (HTTP 413 au-delà).
+  5. `coherence_partie7_site` : `lignes ==` nombre de lignes du CSV et `classees_ddos ==` nombre de lignes où `pred == 1`.
+- **Limite explicite** : sans soumission serveur enregistrée pour l'étudiant, `partie4_serveur` ne peut pas être contrôlée contre les étiquettes du serveur (`PARTIE4_NOTE`), et la reproductibilité avec `model.joblib` n'est pas évaluée sur un CSV ne contenant que `id` et `pred`.
+
+---
+
+## 7. Architecture Frontend (React 19 + Vite 8)
+
+### 7.1. Communication API (`frontend/src/services/api.js`)
+`API_BASE` utilise `VITE_API_BASE_URL` si défini, sinon `DEFAULT_PROD_API` (`https://mohammed-es-attack-watcher-api.hf.space/api`) en production ou `/api` en développement local. Délais d'expiration configurés : `15 s` pour `getHealth` (avec 1 relance après 2 s) et `predictSingle`, `8 s` pour `getModelInfo` et `getFeatureImportance`, `60 s` pour `predictCsv` et `downloadAnnotatedCsv`, et `30 s` pour `verifyTp`. Aucune donnée simulée n'est utilisée en cas d'erreur.
+
+### 7.2. Composants Principaux
+- `App.jsx`, `Navbar.jsx`, `Footer.jsx`, `HelloSection.jsx`, `ConsoleSection.jsx` : structure générale, navigation et statut temps réel `/api/health`.
+- `BenchmarkSection.jsx` : affiche dynamiquement les métriques et limitations de `/api/model-info`.
+- `ManualPrediction.jsx` & `CsvPrediction.jsx` : inférence unitaire (9 features) et analyse par lot CSV (limite 50 Mo).
+- `TpVerifySection.jsx` : dépôt des fichiers TP (`resultats_TP_NOM.json` et `predictions_TP_NOM.csv`, 5 Mo max), affichage du niveau de vérification, des contrôles, du tableau comparatif Partie 3 vs Partie 4 et de l'alerte d'écart (`ECART_RECALL_ALERTE = 0.20`).
+- `FaqSection.jsx` : documentation technique alignée sur le pipeline réel.
+
+---
+
+## 8. Limites et Périmètre Opérationnel
+
+Conformément à la documentation officielle des artefacts (`ml/artifacts/features.json`) :
 1. **Prototype de recherche** : Non validé pour un déploiement en production industrielle.
 2. **Famille d'attaques** : Les attaques réservées au test appartiennent aux mêmes familles que celles de l'entraînement (DrDoS) ; la généralisation à d'autres types d'attaques non volumétriques n'est pas mesurée.
 3. **Attaques exclues** : Les attaques applicatives ciblées sans volume anormal ou sans signature volumétrique (PortScan, Bot, Web Attack, FTP-Patator, Slowloris) sont expressément hors du champ de détection de ce modèle.
