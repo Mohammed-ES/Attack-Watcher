@@ -1,7 +1,5 @@
 # Attack Watcher
 
-Plateforme d'analyse et de détection d'attaques DDoS par Machine Learning.
-
 [![Python](https://img.shields.io/badge/Python-3.10%20%C3%A0%203.13-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![scikit-learn](https://img.shields.io/badge/scikit--learn-1.6.1-F7931E.svg?logo=scikit-learn&logoColor=white)](https://scikit-learn.org/)
@@ -10,6 +8,7 @@ Plateforme d'analyse et de détection d'attaques DDoS par Machine Learning.
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.4-38B2AC.svg?logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+Plateforme d'analyse et de détection d'attaques DDoS par Machine Learning.
 Pour une description détaillée des flux, des routes API, du modèle et de la sécurité TP, consultez [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
