@@ -1,8 +1,16 @@
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowRight, FileText } from 'lucide-react';
 import HeroBeam from './HeroBeam';
 
-export default function HeroSection({ onLaunchConsole, modelInfo }) {
+const HERO_DESCRIPTION_LINES = [
+  'Analyse du trafic réseau pour identifier les attaques DDoS.',
+  'Un modèle Random Forest entraîné sur les jeux de données CIC-IDS2017 et CIC-DDoS2019.',
+  'Un prototype de recherche, à valider par un analyste avant toute action.',
+];
+
+export default function HeroSection({ onLaunchConsole }) {
+  const shouldReduceMotion = useReducedMotion();
+
   const scrollTo = (id) => {
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: 'smooth' });
@@ -18,46 +26,55 @@ export default function HeroSection({ onLaunchConsole, modelInfo }) {
 
       {/* 2. Contenu de premier plan agrandi et positionné avec aisance */}
       <div className="relative max-w-4xl mx-auto px-4 sm:px-6 z-20 space-y-8">
-        {/* Ligne de statut : Prototype de recherche + version lue depuis /api/model-info */}
-        <div
-          role="status"
-          aria-live="polite"
-          className="inline-flex flex-wrap items-center justify-center gap-2 px-4 py-1.5 rounded-full bg-zinc-950/80 border border-zinc-800 text-xs font-mono text-zinc-300 backdrop-blur-md"
-        >
-          <span>Prototype de recherche, non valide en production</span>
-          {modelInfo?.version && (
-            <>
-              <span className="text-zinc-600">•</span>
-              <span className="text-blue-400 font-semibold">Version {modelInfo.version}</span>
-            </>
-          )}
-        </div>
-
         {/* Titre Principal Majestueux */}
         <motion.h1
-          initial={{ opacity: 0, y: 25 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
-          className="text-5xl sm:text-7xl md:text-8xl font-extrabold tracking-tight text-white leading-[1.04] drop-shadow-2xl"
+          initial={shouldReduceMotion ? false : { opacity: 0, y: 20 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.5 }}
+          transition={
+            shouldReduceMotion
+              ? { duration: 0 }
+              : { duration: 0.5, ease: [0.16, 1, 0.3, 1] }
+          }
+          className="text-4xl sm:text-5xl md:text-6xl xl:text-7xl font-extrabold tracking-tight text-white leading-[1.08] drop-shadow-2xl text-balance"
         >
-          Détection DDoS par Machine Learning
+          Détection <span className="whitespace-nowrap">DDoS</span> par{' '}
+          <span className="whitespace-nowrap">Machine Learning</span>
         </motion.h1>
 
-        {/* Sous-titre épuré, centré et net, complètement dégagé des lignes lumineuses */}
-        <motion.p
-          initial={{ opacity: 0, y: 25 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.9, delay: 0.15, ease: [0.16, 1, 0.3, 1] }}
-          className="text-base sm:text-lg md:text-xl text-neutral-300 max-w-2xl mx-auto font-normal leading-relaxed drop-shadow-md"
-        >
-          Prototype de détection DDoS par Random Forest (9 features réseau), évalué sur des fichiers CSV CIC-IDS2017 et CIC-DDoS2019.
-        </motion.p>
+        {/* Description animée (3 phrases, une par ligne, déclenchement unique) */}
+        <div className="text-sm sm:text-base md:text-lg text-neutral-300 max-w-3xl mx-auto font-normal leading-relaxed drop-shadow-md space-y-1.5">
+          {HERO_DESCRIPTION_LINES.map((line, idx) => (
+            <motion.p
+              key={line}
+              initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.5 }}
+              transition={
+                shouldReduceMotion
+                  ? { duration: 0 }
+                  : {
+                      duration: 0.5,
+                      delay: 0.15 + idx * 0.4,
+                      ease: [0.16, 1, 0.3, 1],
+                    }
+              }
+            >
+              {line}
+            </motion.p>
+          ))}
+        </div>
 
         {/* Boutons d'action arrondis en pilule (Pill buttons) avec présence affirmée */}
         <motion.div
-          initial={{ opacity: 0, y: 25 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.9, delay: 0.25, ease: [0.16, 1, 0.3, 1] }}
+          initial={shouldReduceMotion ? false : { opacity: 0, y: 20 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.5 }}
+          transition={
+            shouldReduceMotion
+              ? { duration: 0 }
+              : { duration: 0.5, delay: 0.25, ease: [0.16, 1, 0.3, 1] }
+          }
           className="pt-4 flex flex-wrap items-center justify-center gap-4"
         >
           <button

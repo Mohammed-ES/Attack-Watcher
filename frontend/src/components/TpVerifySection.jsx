@@ -124,11 +124,6 @@ export default function TpVerifySection() {
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         <ScrollReveal direction="up">
           <div className="text-center max-w-2xl mx-auto mb-12 space-y-3">
-            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full text-xs font-medium bg-[#0c0c0e] text-blue-400 border border-[#222228]">
-              <ClipboardCheck className="w-3.5 h-3.5" />
-              <span>Évaluation Automatique</span>
-            </div>
-
             <h2 className="text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight text-white">
               Vérifier mon TP
             </h2>

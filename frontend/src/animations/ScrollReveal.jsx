@@ -1,19 +1,25 @@
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
 
 /**
  * Composant de révélation fluide au scroll (Framer Motion).
- * Anime l'apparition des sections avec opacité, translation et léger flou.
+ * Anime l'apparition des sections avec opacité et translation uniquement, une seule fois.
  */
 export default function ScrollReveal({
   children,
   className = '',
   direction = 'up',
   delay = 0,
-  duration = 0.7,
-  distance = 32,
-  threshold = 0.15,
+  duration = 0.5,
+  distance = 24,
+  threshold = 0.2,
   once = true,
 }) {
+  const shouldReduceMotion = useReducedMotion();
+
+  if (shouldReduceMotion) {
+    return <div className={className}>{children}</div>;
+  }
+
   const getInitialPosition = () => {
     switch (direction) {
       case 'up':
@@ -25,7 +31,7 @@ export default function ScrollReveal({
       case 'right':
         return { x: -distance, y: 0 };
       case 'zoom':
-        return { scale: 0.94, y: distance / 2, x: 0 };
+        return { scale: 0.96, y: distance / 2, x: 0 };
       case 'none':
       default:
         return { x: 0, y: 0 };
@@ -34,13 +40,11 @@ export default function ScrollReveal({
 
   const initial = {
     opacity: 0,
-    filter: 'blur(6px)',
     ...getInitialPosition(),
   };
 
   const animate = {
     opacity: 1,
-    filter: 'blur(0px)',
     x: 0,
     y: 0,
     scale: 1,
@@ -54,7 +58,7 @@ export default function ScrollReveal({
       transition={{
         duration,
         delay,
-        ease: [0.16, 1, 0.3, 1], // Courbe cubique fluide façon Apple / Aura
+        ease: [0.16, 1, 0.3, 1],
       }}
       className={className}
     >
@@ -62,4 +66,3 @@ export default function ScrollReveal({
     </motion.div>
   );
 }
-

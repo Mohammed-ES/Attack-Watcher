@@ -1,23 +1,26 @@
 import { useState, useEffect } from 'react';
-import { ArrowUpRight } from 'lucide-react';
 import { getHealth, getModelInfo } from '../services/api';
 
-export default function Footer() {
+export default function Footer({ onOpenDocs, onNavigateSection }) {
   const [health, setHealth] = useState(null);
   const [modelInfo, setModelInfo] = useState(null);
 
   useEffect(() => {
-    getHealth().then(setHealth).catch(() => setHealth({ status: 'degraded' }));
+    getHealth().then(setHealth).catch(() => setHealth({ status: 'unavailable' }));
     getModelInfo().then(setModelInfo).catch(() => null);
   }, []);
 
   const scrollTo = (id) => {
+    if (onNavigateSection) {
+      onNavigateSection(id);
+      return;
+    }
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: 'smooth' });
   };
 
   const isHealthy = health?.status === 'healthy';
-  const version = modelInfo?.version ?? '—';
+  const version = modelInfo?.version ?? null;
 
   return (
     <footer className="bg-black border-t border-[#1a1a1e] py-16 text-neutral-400 text-xs">
@@ -41,9 +44,10 @@ export default function Footer() {
             </p>
 
             <div className="pt-1 flex items-center space-x-2 text-[11px] font-mono">
-              <span className={`w-2 h-2 rounded-full ${isHealthy ? 'bg-emerald-500' : 'bg-amber-500'}`}></span>
+              <span className={`w-2 h-2 rounded-full ${isHealthy ? 'bg-emerald-500' : 'bg-zinc-500'}`}></span>
               <span className="text-neutral-400">
-                {isHealthy ? 'Système Opérationnel' : 'Système Dégradé'} | Version {version}
+                {isHealthy ? 'Système Opérationnel' : 'Service indisponible, réessayez plus tard'}
+                {version ? ` | Version ${version}` : ''}
               </span>
             </div>
           </div>
@@ -60,11 +64,6 @@ export default function Footer() {
               <li>
                 <button onClick={() => scrollTo('capabilities')} className="hover:text-white transition">
                   Fonctionnalités
-                </button>
-              </li>
-              <li>
-                <button onClick={() => scrollTo('model-info')} className="hover:text-white transition">
-                  Limites & Performances
                 </button>
               </li>
               <li>
@@ -91,13 +90,26 @@ export default function Footer() {
             <ul className="space-y-2 text-neutral-400">
               <li>
                 <a
+                  href="/documentation"
+                  onClick={(e) => {
+                    if (onOpenDocs) {
+                      e.preventDefault();
+                      onOpenDocs();
+                    }
+                  }}
+                  className="hover:text-white transition"
+                >
+                  Documentation
+                </a>
+              </li>
+              <li>
+                <a
                   href="https://github.com/Mohammed-ES/Attack-Watcher/blob/main/ARCHITECTURE.md"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="hover:text-white transition flex items-center space-x-1"
+                  className="hover:text-white transition"
                 >
-                  <span>Spécification Architecture</span>
-                  <ArrowUpRight className="w-3 h-3 text-neutral-500" />
+                  Spécification Architecture
                 </a>
               </li>
               <li>
@@ -105,10 +117,19 @@ export default function Footer() {
                   href="https://www.unb.ca/cic/datasets/ids-2017.html"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="hover:text-white transition flex items-center space-x-1"
+                  className="hover:text-white transition"
                 >
-                  <span>Dataset CIC-IDS2017</span>
-                  <ArrowUpRight className="w-3 h-3 text-neutral-500" />
+                  Dataset CIC-IDS2017
+                </a>
+              </li>
+              <li>
+                <a
+                  href="https://www.unb.ca/cic/datasets/ddos-2019.html"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-white transition"
+                >
+                  Dataset CIC-DDoS2019
                 </a>
               </li>
               <li>
@@ -116,10 +137,9 @@ export default function Footer() {
                   href="https://github.com/Mohammed-ES/Attack-Watcher"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="hover:text-white transition flex items-center space-x-1"
+                  className="hover:text-white transition"
                 >
-                  <span>Dépôt GitHub</span>
-                  <ArrowUpRight className="w-3 h-3 text-neutral-500" />
+                  Dépôt GitHub
                 </a>
               </li>
             </ul>
