@@ -94,7 +94,7 @@ async function parseResponse(res) {
 
   if (data === null && isHtmlOrProxyError(text, contentType)) {
     const err = new Error('Service inaccessible, réessayez plus tard.');
-    err.status = 502;
+    err.status = 0;
     throw err;
   }
 
