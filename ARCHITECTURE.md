@@ -29,6 +29,53 @@ flowchart TD
     GitHub["GitHub Push et PR"] -->|"Declenche"| CI["GitHub Actions Ruff, Pytest, ESLint, Vite build"]
 ```
 
+### 1.1 Taxonomie des attaques DDoS
+
+Les attaques par déni de service distribué (DDoS) présentées ci-dessous se répartissent en deux grandes catégories : les attaques par réflexion et les attaques par exploitation. Dans une attaque par réflexion, l'attaquant usurpe l'adresse IP de la victime et sollicite des serveurs tiers afin qu'ils renvoient leurs réponses vers la cible, ce qui amplifie le volume de trafic tout en masquant la source réelle. Dans une attaque par exploitation, l'attaquant abuse directement d'une faiblesse d'un protocole réseau ou d'un service exposé sur la cible pour épuiser ses ressources. Ces deux familles s'appuient principalement sur les protocoles de transport TCP et UDP.
+
+```mermaid
+flowchart TD
+    root["DDoS Attacks"] --> refl["Reflection Attacks"]
+    root --> expl["Exploitation Attacks"]
+
+    refl --> reflTcp["TCP based attacks"]
+    refl --> reflTcpUdp["TCP/UDP based attacks"]
+    refl --> reflUdp["UDP based attacks"]
+
+    reflTcp --> mssql["MSSQL"]
+    reflTcp --> ssdp["SSDP"]
+
+    reflTcpUdp --> dns["DNS"]
+    reflTcpUdp --> ldap["LDAP"]
+    reflTcpUdp --> netbios["NETBIOS"]
+    reflTcpUdp --> snmp["SNMP"]
+    reflTcpUdp --> portmap["PORTMAP"]
+
+    reflUdp --> chargen["CharGen"]
+    reflUdp --> ntp["NTP"]
+    reflUdp --> tftp["TFTP"]
+
+    expl --> explTcp["TCP based attacks"]
+    expl --> explUdp["UDP based attacks"]
+
+    explTcp --> synflood["SYN Flood"]
+
+    explUdp --> udpflood["UDP Flood"]
+    explUdp --> udplag["UDP-Lag"]
+```
+
+Taxonomie reproduite à titre d'illustration ; source à compléter : [référence de l'article ou du document d'origine].
+
+#### Correspondance avec le projet (`ml/artifacts/features.json`)
+
+| Famille / Type d'attaque | Nom dans le schéma | Rôle dans le projet |
+| :--- | :--- | :--- |
+| `TFTP` | `TFTP` | Test externe réservé (`dataset_test_externe`) |
+| `UDPLag` | `UDP-Lag` | Test externe réservé (`dataset_test_externe`) |
+| `DrDoS_LDAP` | `LDAP` | Test externe réservé (`dataset_test_externe`) |
+| `MSSQL`, `SSDP`, `DNS`, `NETBIOS`, `SNMP`, `PORTMAP`, `CharGen`, `NTP`, `SYN Flood`, `UDP Flood` | `MSSQL`, `SSDP`, `DNS`, `NETBIOS`, `SNMP`, `PORTMAP`, `CharGen`, `NTP`, `SYN Flood`, `UDP Flood` | Non précisé dans les artefacts |
+| `PortScan`, `Bot`, `Web Attack`, `FTP-Patator`, `Slowloris` | — (hors schéma ci-dessus) | Hors périmètre (`limitations` : exclus) |
+
 ---
 
 ## 2. Déploiement
