@@ -1,12 +1,15 @@
 import { useState, useEffect } from 'react';
 import { Menu, X, ArrowUpRight } from 'lucide-react';
 
-export default function Navbar({ onNavigateToConsole }) {
+export default function Navbar({ onNavigateToConsole, isDocsPage = false, onNavigateHome }) {
   const [visible, setVisible] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
+    if (isDocsPage) {
+      return undefined;
+    }
     const handleScroll = () => {
       const heroEl = document.getElementById('hero');
       if (heroEl) {
@@ -24,21 +27,38 @@ export default function Navbar({ onNavigateToConsole }) {
     window.addEventListener('scroll', handleScroll, { passive: true });
     handleScroll();
     return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
+  }, [isDocsPage]);
 
   const scrollTo = (id) => {
     setMobileOpen(false);
+    if (isDocsPage && onNavigateHome) {
+      onNavigateHome(id);
+      return;
+    }
     const el = document.getElementById(id);
     if (el) el.scrollIntoView({ behavior: 'smooth' });
   };
 
+  const scrollToFaq = () => {
+    setMobileOpen(false);
+    if (isDocsPage && onNavigateHome) {
+      onNavigateHome('faq');
+      return;
+    }
+    const el = document.getElementById('faq');
+    if (el) el.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const effectiveVisible = isDocsPage || visible;
+  const effectiveScrolled = isDocsPage || scrolled;
+
   return (
     <header
-      className={`fixed top-0 left-0 right-0 z-50 flex justify-center px-4 pt-4 transition-all duration-500 ease-out ${visible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-12 pointer-events-none'
+      className={`fixed top-0 left-0 right-0 z-50 flex justify-center px-4 pt-4 transition-all duration-500 ease-out ${effectiveVisible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-12 pointer-events-none'
         }`}
     >
       <div
-        className={`w-full max-w-6xl rounded-full px-5 py-3 flex items-center justify-between transition-all duration-300 ${scrolled
+        className={`w-full max-w-6xl rounded-full px-5 py-3 flex items-center justify-between transition-all duration-300 ${effectiveScrolled
             ? 'bg-black/85 backdrop-blur-xl border border-white/10 shadow-2xl shadow-black/90'
             : 'bg-black/50 backdrop-blur-md border border-white/5'
           }`}
@@ -79,12 +99,6 @@ export default function Navbar({ onNavigateToConsole }) {
             Fonctionnalités
           </button>
           <button
-            onClick={() => scrollTo('model-info')}
-            className="hover:text-white transition"
-          >
-            Limites & Performances
-          </button>
-          <button
             onClick={() => scrollTo('console')}
             className="hover:text-white transition"
           >
@@ -97,10 +111,12 @@ export default function Navbar({ onNavigateToConsole }) {
             Vérifier mon TP
           </button>
           <button
-            onClick={() => scrollTo('faq')}
-            className="hover:text-white transition"
+            type="button"
+            onClick={scrollToFaq}
+            aria-label="Aller à la section Questions"
+            className="hover:text-white transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded-sm"
           >
-            FAQ
+            Questions
           </button>
         </nav>
 
@@ -153,12 +169,6 @@ export default function Navbar({ onNavigateToConsole }) {
             Fonctionnalités
           </button>
           <button
-            onClick={() => scrollTo('model-info')}
-            className="text-left text-sm text-neutral-300 hover:text-white"
-          >
-            Limites & Performances
-          </button>
-          <button
             onClick={() => scrollTo('console')}
             className="text-left text-sm text-neutral-300 hover:text-white"
           >
@@ -171,10 +181,12 @@ export default function Navbar({ onNavigateToConsole }) {
             Vérifier mon TP
           </button>
           <button
-            onClick={() => scrollTo('faq')}
-            className="text-left text-sm text-neutral-300 hover:text-white"
+            type="button"
+            onClick={scrollToFaq}
+            aria-label="Aller à la section Questions"
+            className="text-left text-sm text-neutral-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded-sm"
           >
-            Questions / FAQ
+            Questions
           </button>
           <div className="pt-2 border-t border-neutral-800 flex flex-col space-y-3">
             <a
