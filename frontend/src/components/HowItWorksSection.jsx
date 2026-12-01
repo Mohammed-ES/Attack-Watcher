@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Search, BarChart3, ShieldCheck, Key, Zap, ArrowRight } from 'lucide-react';
+import { Search, BarChart3, ShieldCheck, Key, ArrowRight } from 'lucide-react';
 import { ScrollReveal } from '../animations';
 
 export default function HowItWorksSection() {
@@ -50,11 +50,6 @@ export default function HowItWorksSection() {
         {/* En-tête centré façon "Le Processus Atlas" adapté au design de notre site */}
         <ScrollReveal direction="up">
           <div className="text-center max-w-2xl mx-auto mb-20 sm:mb-28 space-y-3">
-            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full text-xs font-medium bg-[#0c0c0e] text-blue-400 border border-[#222228]">
-              <Zap className="w-3.5 h-3.5" />
-              <span>Pipeline & Méthodologie</span>
-            </div>
-
             <h2 className="text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight text-white">
               Le Processus de Détection
             </h2>
