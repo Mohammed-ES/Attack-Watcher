@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Sliders, FileSpreadsheet, Activity, RefreshCw } from 'lucide-react';
+import { Sliders, FileSpreadsheet, RefreshCw } from 'lucide-react';
 import ManualPrediction from './ManualPrediction';
 import CsvPrediction from './CsvPrediction';
 import { ScrollReveal } from '../animations';
@@ -52,29 +52,11 @@ export default function ConsoleSection({ featuresMetadata }) {
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
         <ScrollReveal direction="up">
           <div className="text-center max-w-2xl mx-auto mb-12 space-y-3">
-            <div className="inline-flex flex-wrap items-center justify-center gap-2">
-              <div
-                role="status"
-                aria-live="polite"
-                className={`inline-flex items-center space-x-2 px-3 py-1 rounded-full text-xs font-medium border ${
-                  checking
-                    ? 'bg-zinc-900 text-zinc-300 border-zinc-700'
-                    : isModelReady
-                      ? 'bg-emerald-950/40 text-emerald-400 border-emerald-800/60'
-                      : 'bg-rose-950/40 text-rose-400 border-rose-800/60'
-                }`}
-              >
-                <Activity className="w-3.5 h-3.5" />
-                <span>
-                  {checking
-                    ? 'Vérification du service...'
-                    : isModelReady
-                      ? "Moteur d'Inférence Actif"
-                      : 'Moteur d’Inférence Indisponible'}
-                </span>
-              </div>
-
-              {!checking && !isModelReady && (
+            {!checking && !isModelReady && healthError && (
+              <div className="inline-flex flex-wrap items-center justify-center gap-2">
+                <p role="alert" className="text-xs text-rose-400">
+                  Motif : {healthError}
+                </p>
                 <button
                   type="button"
                   onClick={checkHealth}
@@ -83,13 +65,7 @@ export default function ConsoleSection({ featuresMetadata }) {
                   <RefreshCw className="w-3 h-3" />
                   <span>Réessayer</span>
                 </button>
-              )}
-            </div>
-
-            {!checking && !isModelReady && healthError && (
-              <p role="alert" className="text-xs text-rose-400">
-                Motif : {healthError}
-              </p>
+              </div>
             )}
 
             <h2 className="text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight text-white">
