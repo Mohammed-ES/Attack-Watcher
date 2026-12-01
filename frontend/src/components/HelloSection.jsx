@@ -59,8 +59,9 @@ export default function HelloSection({ onExplore }) {
           Faites défiler pour explorer
         </span>
         <motion.div
-          animate={{ y: [0, 5, 0] }}
-          transition={{ repeat: Infinity, duration: 1.8, ease: 'easeInOut' }}
+          initial={{ opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.6, ease: 'easeOut' }}
           className="p-1.5 rounded-full border border-neutral-700/80 group-hover:border-blue-500 bg-black/40 backdrop-blur transition"
         >
           <ChevronDown className="w-4 h-4 text-neutral-300 group-hover:text-blue-400 transition" />
