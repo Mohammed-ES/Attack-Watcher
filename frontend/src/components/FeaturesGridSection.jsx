@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { Zap, ShieldCheck, Cpu, Database, CheckCircle2, Download, ArrowUpRight, Layers } from 'lucide-react';
+import { Zap, ShieldCheck, Cpu, Database, CheckCircle2, Download, ArrowUpRight } from 'lucide-react';
 import { ScrollReveal } from '../animations';
 
 export default function FeaturesGridSection() {
@@ -94,11 +94,6 @@ export default function FeaturesGridSection() {
       <div className="max-w-6xl mx-auto px-4 sm:px-6 relative z-10">
         <ScrollReveal direction="up">
           <div className="text-center max-w-2xl mx-auto mb-16 space-y-3">
-            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full text-xs font-medium bg-[#0c0c0e] text-blue-400 border border-[#222228]">
-              <Layers className="w-3.5 h-3.5" />
-              <span>Architecture du Prototype</span>
-            </div>
-
             <h2 className="text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight text-white">
               Fonctionnalités
             </h2>
